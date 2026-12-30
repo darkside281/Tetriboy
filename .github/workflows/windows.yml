@@ -1,0 +1,52 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-cairo
+            mingw-w64-x86_64-pango
+            mingw-w64-x86_64-libvorbis
+            zip
+
+      - name: Build tetriboy.exe
+        run: |
+          cd pc
+          mingw32-make -j4
+
+      - name: Package Windows ZIP with DLLs
+        run: |
+          mkdir -p dist/Tetriboy_Neo
+          cp pc/tetriboy.exe dist/Tetriboy_Neo/
+          cp -r pc/assets dist/Tetriboy_Neo/
+          ldd pc/tetriboy.exe | awk '/\/mingw64\/bin\// {print $3}' | xargs -I{} cp -u {} dist/Tetriboy_Neo/
+          cd dist
+          zip -r ../Tetriboy_Neo-Windows-x86_64.zip Tetriboy_Neo
+
+      - name: Upload Windows Release Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.0 Tetriboy_Neo-Windows-x86_64.zip --clobber

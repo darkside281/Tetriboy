@@ -1,8 +1,13 @@
 CXX := g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wpedantic -MMD -MP $(shell pkg-config --cflags sdl2 cairo pangocairo vorbisfile)
 LDFLAGS := $(shell pkg-config --libs sdl2 cairo pangocairo vorbisfile) -lm
-
+ifeq ($(OS),Windows_NT)
+LDFLAGS += -lws2_32 -mwindows
+TARGET := tetriboy.exe
+else
 TARGET := tetriboy
+endif
+
 SRCS := src/main.cpp src/game.cpp src/renderer.cpp src/audio.cpp src/network.cpp src/cpu.cpp
 OBJS := $(SRCS:.cpp=.o)
 DEPS := $(OBJS:.o=.d)

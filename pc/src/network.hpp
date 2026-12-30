@@ -3,6 +3,15 @@
 #include <cstdint>
 #include <string>
 
+#ifdef _WIN32
+#include <winsock2.h>
+using NetSocket = SOCKET;
+inline constexpr NetSocket INVALID_NET_SOCKET = INVALID_SOCKET;
+#else
+using NetSocket = int;
+inline constexpr NetSocket INVALID_NET_SOCKET = -1;
+#endif
+
 enum class NetStatus {
     Offline,
     HostingWait,
@@ -53,9 +62,9 @@ public:
     static std::string get_local_ip();
 
 private:
-    int listen_fd_ = -1;
-    int peer_fd_ = -1;
-    int udp_fd_ = -1;
+    NetSocket listen_fd_ = INVALID_NET_SOCKET;
+    NetSocket peer_fd_ = INVALID_NET_SOCKET;
+    NetSocket udp_fd_ = INVALID_NET_SOCKET;
     bool discovery_active_ = false;
     double bcast_timer_ = 0.0;
     std::string discovered_ip_;
@@ -74,5 +83,5 @@ private:
 
     void send_line(const std::string& line);
     void handle_line(const std::string& line);
-    static void set_nonblocking(int fd);
+    static void set_nonblocking(NetSocket fd);
 };

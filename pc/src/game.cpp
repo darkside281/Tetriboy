@@ -792,6 +792,11 @@ std::vector<SfxEvent> Game::consume_sfx() {
 }
 
 std::string Game::highscore_path() const {
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    std::string base = (appdata && appdata[0] != '\0') ? appdata : ".";
+    return base + "\\tetriboy\\highscore.dat";
+#else
     const char* xdg = std::getenv("XDG_DATA_HOME");
     std::string base;
     if (xdg && xdg[0] != '\0') {
@@ -801,6 +806,7 @@ std::string Game::highscore_path() const {
         base = std::string(home ? home : ".") + "/.local/share";
     }
     return base + "/tetriboy/highscore.dat";
+#endif
 }
 
 void Game::load_high_score() {

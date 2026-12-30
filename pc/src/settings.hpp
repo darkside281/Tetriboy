@@ -19,6 +19,11 @@ struct AppSettings {
 };
 
 inline std::string settings_file_path() {
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    std::string base = (appdata && appdata[0] != '\0') ? appdata : ".";
+    return base + "\\tetriboy\\settings.cfg";
+#else
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     std::string base;
     if (xdg && xdg[0] != '\0') {
@@ -28,6 +33,7 @@ inline std::string settings_file_path() {
         base = std::string(home ? home : ".") + "/.config";
     }
     return base + "/tetriboy/settings.cfg";
+#endif
 }
 
 inline void load_settings(AppSettings& s, int max_themes) {
