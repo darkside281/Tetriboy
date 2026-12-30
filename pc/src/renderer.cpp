@@ -631,36 +631,41 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             draw_text(opp_buf, right_x + right_w * 0.5, ctrl_y + ctrl_h - cell * 0.80,
                       cell * 0.32, t.text_primary, true, 1);
         } else {
-            const char* ctrls[] = {
-                "←/→  MOVE",
-                "↓    SOFT DROP",
-                "SPC  HARD DROP",
-                "↑/X  ROTATE CW",
-                "Z    ROTATE CCW",
-                "C    HOLD",
-                "G    GHOST",
-                "O    OPTIONS",
-                "L    LAN CO-OP",
-                "T    THEME"
+            const char* mode_names[] = {
+                "MARATHON", "40-LINE SPRINT", "ULTRA (2 MIN)",
+                "GARBAGE SURVIVAL", "INVISIBLE", "ZEN / CHILL"
             };
-            double cy_pos = ctrl_y + cell * 0.40;
-            for (const char* line : ctrls) {
-                draw_text(line, right_x + cell * 0.40, cy_pos, cell * 0.33, t.text_primary, false, 0);
-                cy_pos += cell * 0.67;
-            }
+            int midx = std::clamp(static_cast<int>(game.solo_mode()), 0, 5);
+            draw_text("MODE", right_x + cell * 0.45, ctrl_y + cell * 0.50,
+                      cell * 0.38, t.text_secondary, true, 0);
+            draw_text(mode_names[midx], right_x + right_w * 0.5, ctrl_y + cell * 1.10,
+                      cell * 0.42, t.text_highlight, true, 1);
+
+            char pps_buf[32], lpm_buf[32];
+            std::snprintf(pps_buf, sizeof(pps_buf), "%.2f", game.pps());
+            std::snprintf(lpm_buf, sizeof(lpm_buf), "%.1f", game.lpm());
+            draw_text("PACE (PPS)", right_x + cell * 0.45, ctrl_y + cell * 2.40,
+                      cell * 0.38, t.text_secondary, true, 0);
+            draw_text(pps_buf, right_x + right_w - cell * 0.45, ctrl_y + cell * 2.95,
+                      cell * 0.62, t.text_primary, true, 2);
+
+            draw_text("LINES / MIN", right_x + cell * 0.45, ctrl_y + cell * 4.25,
+                      cell * 0.38, t.text_secondary, true, 0);
+            draw_text(lpm_buf, right_x + right_w - cell * 0.45, ctrl_y + cell * 4.80,
+                      cell * 0.62, t.text_primary, true, 2);
 
             // Audio & ghost status pills
             const char* bgm_shorts[] = {"CHI1", "CHI2", "CHI3", "MIX", "PIA", "OFF"};
             const char* bgm_short = bgm_shorts[std::clamp(opts.bgm_mode, 0, 5)];
             char audio_buf[64];
-            std::snprintf(audio_buf, sizeof(audio_buf), "M:SFX %s  B:%s",
+            std::snprintf(audio_buf, sizeof(audio_buf), "SFX %s  •  BGM %s",
                           opts.sfx_enabled ? "ON" : "OFF", bgm_short);
-            draw_text(audio_buf, right_x + right_w * 0.5, ctrl_y + ctrl_h - cell * 1.15,
-                      cell * 0.31, t.text_secondary, true, 1);
+            draw_text(audio_buf, right_x + right_w * 0.5, ctrl_y + ctrl_h - cell * 1.25,
+                      cell * 0.32, t.text_secondary, true, 1);
             char ghost_buf[32];
-            std::snprintf(ghost_buf, sizeof(ghost_buf), "G:GHOST %s", opts.show_ghost ? "ON" : "OFF");
-            draw_text(ghost_buf, right_x + right_w * 0.5, ctrl_y + ctrl_h - cell * 0.65,
-                      cell * 0.31, t.text_secondary, true, 1);
+            std::snprintf(ghost_buf, sizeof(ghost_buf), "GHOST %s", opts.show_ghost ? "ON" : "OFF");
+            draw_text(ghost_buf, right_x + right_w * 0.5, ctrl_y + ctrl_h - cell * 0.70,
+                      cell * 0.32, t.text_secondary, true, 1);
         }
     }
 
