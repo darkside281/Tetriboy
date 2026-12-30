@@ -46,6 +46,7 @@ jobs:
           zip -r ../Tetriboy_Neo-Windows-x86_64.zip Tetriboy_Neo
 
       - name: Upload Windows Release Asset
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
