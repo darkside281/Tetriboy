@@ -239,7 +239,7 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_paint(cr_);
 
     // Compute responsive handheld-screen geometry
-    double margin = std::min(width_, height_) * (opts.wide_screen ? 0.016 : 0.040);
+    double margin = std::min(width_, height_) * (opts.wide_screen ? 0.006 : 0.040);
     double avail_w = width_ - margin * 2.0;
     double avail_h = height_ - margin * 2.0;
 
@@ -268,8 +268,8 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_stroke(cr_);
 
     // Top bezel header bar (retro dual-line motif + Power LED)
-    double header_h = bezel_h * (opts.wide_screen ? 0.064 : 0.085);
-    double led_x = bezel_x + bezel_w * 0.035;
+    double header_h = bezel_h * (opts.wide_screen ? 0.044 : 0.085);
+    double led_x = bezel_x + bezel_w * 0.030;
     double led_y = bezel_y + header_h * 0.52;
     double led_pulse = 0.78 + 0.22 * std::sin(time_sec * 3.0);
 
@@ -303,8 +303,8 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
               header_h * 0.25, Color{0.72, 0.75, 0.80, 0.90}, true, 2);
 
     // Inner LCD Screen area
-    double lcd_pad_x = bezel_w * (opts.wide_screen ? 0.022 : 0.042);
-    double lcd_pad_b = bezel_h * (opts.wide_screen ? 0.028 : 0.050);
+    double lcd_pad_x = bezel_w * (opts.wide_screen ? 0.010 : 0.042);
+    double lcd_pad_b = bezel_h * (opts.wide_screen ? 0.012 : 0.050);
     double lcd_x = bezel_x + lcd_pad_x;
     double lcd_y = bezel_y + header_h;
     double lcd_w = bezel_w - lcd_pad_x * 2.0;
@@ -331,7 +331,7 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_pattern_destroy(pat);
 
     // Playfield dimensions (10x20 centered inside LCD)
-    double cell = std::floor((lcd_h * (opts.wide_screen ? 0.95 : 0.90)) / 20.0);
+    double cell = std::floor((lcd_h * (opts.wide_screen ? 0.985 : 0.90)) / 20.0);
     double board_w = cell * Game::COLS;
     double board_h = cell * 20.0;
     double board_x = lcd_x + (lcd_w - board_w) * 0.5 + game.shake_offset_x() * cell;
