@@ -80,7 +80,7 @@ int main(int argc, char* argv[]) {
     OpponentState cpu_opp{};
     bool options_open = false;
     int options_cursor = 0;
-    constexpr int OPTIONS_COUNT = 8;
+    constexpr int OPTIONS_COUNT = 9;
 
     bool lan_open = false;
     int lan_cursor = 0;
@@ -92,6 +92,7 @@ int main(int argc, char* argv[]) {
     NetStatus prev_net_status = net.status();
 
     bool fullscreen = saved.fullscreen;
+    bool wide_screen = saved.wide_screen;
     audio.set_sfx_enabled(saved.sfx_enabled);
     audio.set_bgm_mode(static_cast<BgmMode>(saved.bgm_mode));
     game.set_start_level(saved.start_level);
@@ -130,6 +131,7 @@ int main(int argc, char* argv[]) {
             game.start_level(),
             game.shake_enabled(),
             fullscreen,
+            wide_screen,
             cpu_diff_idx,
             lan_ip
         });
@@ -194,6 +196,9 @@ int main(int argc, char* argv[]) {
                     toggle_fullscreen();
                     break;
                 case 7:
+                    wide_screen = !wide_screen;
+                    break;
+                case 8:
                     options_open = false;
                     break;
                 default: break;
@@ -1062,6 +1067,7 @@ int main(int argc, char* argv[]) {
             static_cast<int>(audio.bgm_mode()),
             game.shake_enabled(),
             fullscreen,
+            wide_screen,
             game.start_level(),
             cpu_diff_idx
         };

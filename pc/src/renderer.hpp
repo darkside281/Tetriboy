@@ -17,6 +17,7 @@ struct OptionsView {
     int bgm_mode = 0; // 0=Chiptune, 1=Piano, 2=Off
     bool shake_enabled = true;
     bool fullscreen = false;
+    bool wide_screen = true;
     int start_level = 1;
     int cpu_difficulty = 1; // 0=Easy, 1=Medium, 2=Hard
 };

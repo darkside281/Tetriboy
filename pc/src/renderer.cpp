@@ -239,13 +239,18 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_paint(cr_);
 
     // Compute responsive handheld-screen geometry
-    double margin = std::min(width_, height_) * 0.04;
+    double margin = std::min(width_, height_) * (opts.wide_screen ? 0.016 : 0.040);
     double avail_w = width_ - margin * 2.0;
     double avail_h = height_ - margin * 2.0;
 
-    // Aspect ratio of our modern wide handheld screen bezel: ~1.28 : 1
-    double bezel_w = std::min(avail_w, avail_h * 1.32);
-    double bezel_h = std::min(avail_h, bezel_w / 1.32);
+    // Aspect ratio: Wide Fill (up to 1.85:1 for 16:9 handhelds like ROG Ally X) or Classic (1.32:1)
+    double max_aspect = opts.wide_screen ? 1.85 : 1.32;
+    double bezel_w = std::min(avail_w, avail_h * max_aspect);
+    double bezel_h = std::min(avail_h, bezel_w / max_aspect);
+    if (opts.wide_screen) {
+        bezel_w = avail_w;
+        bezel_h = avail_h;
+    }
     double bezel_x = (width_ - bezel_w) * 0.5;
     double bezel_y = (height_ - bezel_h) * 0.5;
 
@@ -263,8 +268,8 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_stroke(cr_);
 
     // Top bezel header bar (retro dual-line motif + Power LED)
-    double header_h = bezel_h * 0.085;
-    double led_x = bezel_x + bezel_w * 0.045;
+    double header_h = bezel_h * (opts.wide_screen ? 0.064 : 0.085);
+    double led_x = bezel_x + bezel_w * 0.035;
     double led_y = bezel_y + header_h * 0.52;
     double led_pulse = 0.78 + 0.22 * std::sin(time_sec * 3.0);
 
@@ -298,8 +303,8 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
               header_h * 0.25, Color{0.72, 0.75, 0.80, 0.90}, true, 2);
 
     // Inner LCD Screen area
-    double lcd_pad_x = bezel_w * 0.042;
-    double lcd_pad_b = bezel_h * 0.050;
+    double lcd_pad_x = bezel_w * (opts.wide_screen ? 0.022 : 0.042);
+    double lcd_pad_b = bezel_h * (opts.wide_screen ? 0.028 : 0.050);
     double lcd_x = bezel_x + lcd_pad_x;
     double lcd_y = bezel_y + header_h;
     double lcd_w = bezel_w - lcd_pad_x * 2.0;
@@ -326,7 +331,7 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     cairo_pattern_destroy(pat);
 
     // Playfield dimensions (10x20 centered inside LCD)
-    double cell = std::floor((lcd_h * 0.90) / 20.0);
+    double cell = std::floor((lcd_h * (opts.wide_screen ? 0.95 : 0.90)) / 20.0);
     double board_w = cell * Game::COLS;
     double board_h = cell * 20.0;
     double board_x = lcd_x + (lcd_w - board_w) * 0.5 + game.shake_offset_x() * cell;
@@ -460,8 +465,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         }
 
         // ---------------- LEFT HUD PANEL ----------------
-        double side_w = (board_x - lcd_x) - lcd_w * 0.035;
-        double left_x = lcd_x + lcd_w * 0.022;
+        double hud_gap = cell * 0.55;
+        double max_side = (board_x - lcd_x) - hud_gap - lcd_w * 0.015;
+        double side_w = std::min(max_side, cell * 8.2);
+        double left_x = board_x - hud_gap - side_w;
         double panel_pad = cell * 0.45;
         double box_r = 6.0;
 
@@ -553,8 +560,8 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                   cell * 0.32, t.text_secondary, false, 1);
 
         // ---------------- RIGHT HUD PANEL ----------------
-        double right_x = board_x + board_w + lcd_w * 0.018;
-        double right_w = (lcd_x + lcd_w - lcd_w * 0.022) - right_x;
+        double right_x = board_x + board_w + hud_gap;
+        double right_w = side_w;
 
         // NEXT queue box
         double next_h = cell * 9.4;
@@ -736,12 +743,12 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         draw_text("ESC OR [L] TO CLOSE", mid_x, top_y + cell * 12.0,
                   cell * 0.31, t.text_secondary, false, 1);
     } else if (opts.open) {
-        auto [mid_x, top_y] = draw_overlay_card(cell * 14.6);
+        auto [mid_x, top_y] = draw_overlay_card(cell * 15.6);
         double cw = board_w * 0.88;
         double left_edge = mid_x - cw * 0.5 + cell * 0.55;
         double right_edge = mid_x + cw * 0.5 - cell * 0.55;
 
-        draw_text("OPTIONS", mid_x, top_y + cell * 0.70, cell * 0.95, t.text_primary, true, 1);
+        draw_text("OPTIONS", mid_x, top_y + cell * 0.65, cell * 0.92, t.text_primary, true, 1);
 
         struct Row {
             const char* label;
@@ -751,7 +758,7 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         std::snprintf(lvl_buf, sizeof(lvl_buf), "%d", opts.start_level);
         const char* bgm_names[] = {"CHIPTUNE 1", "CHIPTUNE 2", "CHIPTUNE 3", "CHIPTUNE MIX", "PIANO", "OFF"};
         const char* bgm_str = bgm_names[std::clamp(opts.bgm_mode, 0, 5)];
-        std::array<Row, 8> rows = {{
+        std::array<Row, 9> rows = {{
             {"THEME",       t.name},
             {"GHOST PIECE", opts.show_ghost ? "ON" : "OFF"},
             {"SOUND (SFX)", opts.sfx_enabled ? "ON" : "OFF"},
@@ -759,13 +766,14 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             {"START LEVEL", lvl_buf},
             {"SCREEN SHAKE",opts.shake_enabled ? "ON" : "OFF"},
             {"FULLSCREEN",  opts.fullscreen ? "ON" : "OFF"},
+            {"SCREEN FIT",  opts.wide_screen ? "WIDE FILL" : "CLASSIC"},
             {"BACK",        ""}
         }};
 
-        double ry = top_y + cell * 2.45;
-        double row_h = cell * 1.24;
+        double ry = top_y + cell * 2.25;
+        double row_h = cell * 1.20;
         for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-            RectD row_rect{left_edge - cell * 0.25, ry - cell * 0.16,
+            RectD row_rect{left_edge - cell * 0.25, ry - cell * 0.14,
                            cw - cell * 0.60, row_h * 0.86};
             menu_rows_.push_back(row_rect);
             bool sel = (opts.cursor == i);
@@ -778,26 +786,26 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                 cairo_stroke(cr_);
             }
 
-            if (i == 7) {
+            if (i == 8) {
                 std::string back_lbl = sel ? "▶ DONE / BACK ◀" : "DONE / BACK";
-                draw_text(back_lbl.c_str(), mid_x, ry + cell * 0.08, cell * 0.48,
+                draw_text(back_lbl.c_str(), mid_x, ry + cell * 0.08, cell * 0.46,
                           sel ? t.text_highlight : t.text_secondary, true, 1);
             } else {
                 std::string lbl = (sel ? "▶ " : "  ") + std::string(rows[i].label);
-                draw_text(lbl.c_str(), left_edge, ry + cell * 0.10, cell * 0.42,
+                draw_text(lbl.c_str(), left_edge, ry + cell * 0.10, cell * 0.40,
                           sel ? t.text_primary : t.text_secondary, sel, 0);
 
                 std::string val_str = sel ? ("< " + rows[i].val + " >") : rows[i].val;
-                draw_text(val_str.c_str(), right_edge, ry + cell * 0.10, cell * 0.42,
+                draw_text(val_str.c_str(), right_edge, ry + cell * 0.10, cell * 0.40,
                           sel ? t.text_highlight : t.text_primary, true, 2);
             }
             ry += row_h;
         }
 
-        draw_text("↑/↓ SELECT   ←/→ CHANGE", mid_x, top_y + cell * 12.90,
-                  cell * 0.34, t.text_secondary, true, 1);
-        draw_text("ESC OR [O] TO CLOSE", mid_x, top_y + cell * 13.50,
-                  cell * 0.32, t.text_secondary, false, 1);
+        draw_text("↑/↓ SELECT   ←/→ CHANGE", mid_x, top_y + cell * 13.95,
+                  cell * 0.33, t.text_secondary, true, 1);
+        draw_text("ESC OR [O] TO CLOSE", mid_x, top_y + cell * 14.55,
+                  cell * 0.31, t.text_secondary, false, 1);
     } else if (solo_menu_open) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 13.8);
         double cw = board_w * 0.88;

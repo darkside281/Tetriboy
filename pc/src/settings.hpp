@@ -14,6 +14,7 @@ struct AppSettings {
     int start_level = 1;
     bool shake_enabled = true;
     bool fullscreen = false;
+    bool wide_screen = true;
     int cpu_diff_idx = 1;
     std::string lan_ip = "127.0.0.1";
 };
@@ -61,6 +62,8 @@ inline void load_settings(AppSettings& s, int max_themes) {
             s.shake_enabled = (val != "0");
         } else if (key == "fullscreen") {
             s.fullscreen = (val == "1");
+        } else if (key == "wide_screen") {
+            s.wide_screen = (val != "0");
         } else if (key == "cpu_diff_idx") {
             s.cpu_diff_idx = std::clamp(std::atoi(val.c_str()), 0, 2);
         } else if (key == "lan_ip" && !val.empty()) {
@@ -82,6 +85,7 @@ inline void save_settings(const AppSettings& s) {
         << "start_level=" << s.start_level << "\n"
         << "shake_enabled=" << (s.shake_enabled ? 1 : 0) << "\n"
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
+        << "wide_screen=" << (s.wide_screen ? 1 : 0) << "\n"
         << "cpu_diff_idx=" << s.cpu_diff_idx << "\n"
         << "lan_ip=" << s.lan_ip << "\n";
 }
