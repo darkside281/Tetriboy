@@ -46,7 +46,10 @@ public:
     void render(const Game& game, const OptionsView& opts, const LanView& lan,
                 int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
                 bool solo_menu_open, int solo_menu_cursor,
-                bool about_open, int about_cursor, int pad_type,
+                bool about_open, int about_cursor,
+                bool stats_open, int stats_cursor,
+                bool achievements_open, int ach_cursor, int ach_reset_stage,
+                const std::string& update_tag, int pad_type,
                 bool local_2p, const Game* game2, double time_sec);
 
     // Hit-test menu rows in drawable pixel coordinates.
@@ -97,4 +100,6 @@ private:
     void draw_mini_piece(PieceType type, double cx, double cy, double cell,
                          const Theme& t, double alpha = 1.0);
     void draw_app_logo(double cx, double cy, double size);
+    void draw_achievement_icon(int id, double cx, double cy, double size,
+                               bool unlocked, const Theme& t);
 };

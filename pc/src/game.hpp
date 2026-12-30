@@ -116,6 +116,17 @@ public:
     int best_ultra_score() const { return best_ultra_score_; }
     double best_survival_time() const { return best_survival_time_; }
     bool new_record() const { return new_record_; }
+    int games_played() const { return games_played_; }
+    int total_lines() const { return total_lines_; }
+    int total_tetrises() const { return total_tetrises_; }
+    int total_tspins() const { return total_tspins_; }
+    int max_combo() const { return max_combo_; }
+    int total_wins() const { return total_wins_; }
+    uint32_t achievements_mask() const { return achievements_mask_; }
+    int unlocked_achievement_count() const;
+    void reset_achievements();
+    int active_toast_id() const { return toast_id_; }
+    double active_toast_timer() const { return toast_timer_; }
     int lines() const { return lines_; }
     int level() const { return level_; }
     int combo() const { return combo_; }
@@ -163,6 +174,15 @@ private:
     int best_ultra_score_ = 0;
     double best_survival_time_ = 0.0;
     bool new_record_ = false;
+    int games_played_ = 0;
+    int total_lines_ = 0;
+    int total_tetrises_ = 0;
+    int total_tspins_ = 0;
+    int max_combo_ = 0;
+    int total_wins_ = 0;
+    uint32_t achievements_mask_ = 0;
+    int toast_id_ = -1;
+    double toast_timer_ = 0.0;
     int lines_ = 0;
     int level_ = 1;
     int start_level_ = 1;
@@ -206,6 +226,7 @@ private:
     void add_particles(double cx, double cy, int count, int color_idx, double speed);
     void add_popup(const std::string& text, double x, double y, bool highlight);
     void trigger_shake(double mag, double dur);
+    void unlock_achievement(int id);
     void emit_sfx(SfxEvent ev) { sfx_queue_.push_back(ev); }
 
     std::string highscore_path() const;

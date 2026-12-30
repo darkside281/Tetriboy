@@ -236,7 +236,10 @@ void Renderer::update_and_draw_bg_pieces(double lcd_x, double lcd_y, double lcd_
 void Renderer::render(const Game& game, const OptionsView& opts, const LanView& lan,
                       int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
                       bool solo_menu_open, int solo_menu_cursor,
-                      bool about_open, int about_cursor, int pad_type,
+                      bool about_open, int about_cursor,
+                      bool stats_open, int stats_cursor,
+                      bool achievements_open, int ach_cursor, int ach_reset_stage,
+                      const std::string& update_tag, int pad_type,
                       bool local_2p, const Game* game2, double time_sec) {
     const Theme& t = THEMES[opts.theme_idx % THEMES.size()];
 
@@ -911,20 +914,175 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                       sel ? t.text_highlight : t.text_primary, true, 1);
             by += bh;
         }
+    } else if (achievements_open) {
+        auto [mid_x, top_y] = draw_overlay_card(cell * 16.4);
+        double cw = board_w * 0.88;
+        double left_edge = mid_x - cw * 0.5 + cell * 0.35;
+        double right_edge = mid_x + cw * 0.5 - cell * 0.35;
+
+        int unlocked_cnt = game.unlocked_achievement_count();
+        draw_text("ACHIEVEMENTS", mid_x, top_y + cell * 0.50, cell * 0.82, t.text_primary, true, 1);
+
+        char prog_buf[48];
+        std::snprintf(prog_buf, sizeof(prog_buf), "UNLOCKED: %d / 10  (%d%%)", unlocked_cnt, unlocked_cnt * 10);
+        draw_text(prog_buf, mid_x, top_y + cell * 1.45, cell * 0.32, t.text_highlight, true, 1);
+
+        // Progress bar
+        double pb_w = cw - cell * 0.90;
+        double pb_x = mid_x - pb_w * 0.5;
+        double pb_y = top_y + cell * 1.95;
+        rounded_rect(pb_x, pb_y, pb_w, cell * 0.26, 3);
+        set_color(t.text_primary, 0.14);
+        cairo_fill(cr_);
+        if (unlocked_cnt > 0) {
+            rounded_rect(pb_x, pb_y, pb_w * (unlocked_cnt / 10.0), cell * 0.26, 3);
+            set_color(t.text_highlight, 0.88);
+            cairo_fill(cr_);
+        }
+
+        struct AchMeta { const char* title; const char* desc; };
+        static constexpr AchMeta ACHS[10] = {
+            {"FIRST CLEAR",    "Clear your first line"},
+            {"FOUR-LINE PRO",  "Score a 4-line Tetris"},
+            {"T-SPIN WIZARD",  "Clear lines with a T-Spin"},
+            {"COMBO CHAIN",    "Reach a 4x combo or higher"},
+            {"B2B STREAK",     "Back-to-Back Tetris or T-Spin"},
+            {"10K CLUB",       "Score 10,000+ in one game"},
+            {"LINE CENTURION", "Clear 100 lifetime lines"},
+            {"SPRINT FINISHER","Finish 40-Line Sprint"},
+            {"SURVIVOR",       "Last 60s in Survival mode"},
+            {"ARENA VICTOR",   "Win a 2P, CPU or LAN match"}
+        };
+
+        double ry = top_y + cell * 2.35;
+        double row_h = cell * 1.06;
+        uint32_t mask = game.achievements_mask();
+        for (int i = 0; i < 10; ++i) {
+            bool unl = (mask & (1u << i)) != 0;
+            rounded_rect(left_edge, ry, cw - cell * 0.70, row_h * 0.88, 5);
+            set_color(t.text_primary, unl ? 0.14 : 0.04);
+            cairo_fill_preserve(cr_);
+            set_color(unl ? t.text_highlight : t.text_primary, unl ? 0.55 : 0.18);
+            cairo_set_line_width(cr_, 1.0);
+            cairo_stroke(cr_);
+
+            draw_achievement_icon(i, left_edge + cell * 0.52, ry + row_h * 0.44, cell * 0.70, unl, t);
+            draw_text(ACHS[i].title, left_edge + cell * 1.08, ry + cell * 0.10, cell * 0.30,
+                      unl ? t.text_highlight : t.text_secondary, true, 0);
+            draw_text(ACHS[i].desc, left_edge + cell * 1.08, ry + cell * 0.46, cell * 0.25,
+                      t.text_secondary, false, 0, unl ? 0.95 : 0.55);
+            draw_text(unl ? "✓" : "LOCK", right_edge - cell * 0.15, ry + cell * 0.26, cell * 0.27,
+                      unl ? t.text_highlight : t.text_secondary, true, 2, unl ? 1.0 : 0.45);
+            ry += row_h;
+        }
+
+        const char* reset_lbl = "RESET ACHIEVEMENTS";
+        if (ach_reset_stage == 1) reset_lbl = "ARE YOU SURE? (1/3)";
+        else if (ach_reset_stage == 2) reset_lbl = "REALLY RESET ALL? (2/3)";
+        else if (ach_reset_stage >= 3) reset_lbl = "FINAL WARNING! CLICK TO WIPE";
+
+        const char* aitems[] = {reset_lbl, "BACK TO STATS"};
+        double bw = cw - cell * 1.10;
+        double bx = mid_x - bw * 0.5;
+        double by = top_y + cell * 13.15;
+        double bh = cell * 1.16;
+        for (int i = 0; i < 2; ++i) {
+            RectD r{bx, by, bw, bh * 0.84};
+            menu_rows_.push_back(r);
+            bool sel = (ach_cursor == i);
+            bool warn = (i == 0 && ach_reset_stage > 0);
+            rounded_rect(r.x, r.y, r.w, r.h, 6);
+            set_color(warn ? t.text_highlight : t.text_primary, sel ? 0.22 : (warn ? 0.12 : 0.07));
+            cairo_fill_preserve(cr_);
+            set_color((sel || warn) ? t.text_highlight : t.text_primary, (sel || warn) ? 0.88 : 0.35);
+            cairo_set_line_width(cr_, sel ? 1.8 : 1.0);
+            cairo_stroke(cr_);
+            std::string lbl = sel ? ("▶ " + std::string(aitems[i]) + " ◀") : aitems[i];
+            draw_text(lbl.c_str(), mid_x, by + cell * 0.16, cell * 0.34,
+                      (sel || warn) ? t.text_highlight : t.text_primary, true, 1);
+            by += bh;
+        }
+    } else if (stats_open) {
+        auto [mid_x, top_y] = draw_overlay_card(cell * 16.0);
+        double cw = board_w * 0.88;
+        double left_edge = mid_x - cw * 0.5 + cell * 0.55;
+        double right_edge = mid_x + cw * 0.5 - cell * 0.55;
+
+        draw_text("RECORDS & STATS", mid_x, top_y + cell * 0.55, cell * 0.80, t.text_primary, true, 1);
+
+        auto fmt_time = [](double sec) -> std::string {
+            if (sec <= 0.0) return "--";
+            int mins = static_cast<int>(sec) / 60;
+            double rem = sec - mins * 60;
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%d:%05.2f", mins, rem);
+            return std::string(buf);
+        };
+
+        struct StatRow { const char* label; std::string val; bool hi; };
+        std::array<StatRow, 10> srows = {{
+            {"MARATHON HIGH",   std::to_string(game.high_score()), true},
+            {"40-LINE SPRINT",  fmt_time(game.best_sprint_time()), true},
+            {"ULTRA (2 MIN)",   std::to_string(game.best_ultra_score()), true},
+            {"SURVIVAL BEST",   fmt_time(game.best_survival_time()), true},
+            {"GAMES PLAYED",    std::to_string(game.games_played()), false},
+            {"TOTAL LINES",     std::to_string(game.total_lines()), false},
+            {"TETRISES (4L)",   std::to_string(game.total_tetrises()), false},
+            {"T-SPINS",         std::to_string(game.total_tspins()), false},
+            {"MAX COMBO",       "x" + std::to_string(game.max_combo()), false},
+            {"MATCH WINS",      std::to_string(game.total_wins()), false}
+        }};
+
+        double ry = top_y + cell * 1.80;
+        double row_h = cell * 0.98;
+        for (int i = 0; i < static_cast<int>(srows.size()); ++i) {
+            draw_text(srows[i].label, left_edge, ry, cell * 0.34, t.text_secondary, false, 0);
+            draw_text(srows[i].val.c_str(), right_edge, ry, cell * 0.37,
+                      srows[i].hi ? t.text_highlight : t.text_primary, true, 2);
+            ry += row_h;
+        }
+
+        char ach_btn[40];
+        std::snprintf(ach_btn, sizeof(ach_btn), "ACHIEVEMENTS (%d/10)", game.unlocked_achievement_count());
+        const char* sitems[] = {ach_btn, "BACK"};
+        double bw = cw - cell * 1.10;
+        double bx = mid_x - bw * 0.5;
+        double by = top_y + cell * 12.10;
+        double bh = cell * 1.24;
+        for (int i = 0; i < 2; ++i) {
+            RectD r{bx, by, bw, bh * 0.84};
+            menu_rows_.push_back(r);
+            bool sel = (stats_cursor == i);
+            rounded_rect(r.x, r.y, r.w, r.h, 6);
+            set_color(t.text_primary, sel ? 0.20 : 0.07);
+            cairo_fill_preserve(cr_);
+            set_color(sel ? t.text_highlight : t.text_primary, sel ? 0.85 : 0.35);
+            cairo_set_line_width(cr_, sel ? 1.8 : 1.0);
+            cairo_stroke(cr_);
+            std::string lbl = sel ? ("▶ " + std::string(sitems[i]) + " ◀") : sitems[i];
+            draw_text(lbl.c_str(), mid_x, by + cell * 0.18, cell * 0.38,
+                      sel ? t.text_highlight : t.text_primary, true, 1);
+            by += bh;
+        }
     } else if (about_open) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 15.2);
         double cw = board_w * 0.88;
 
         draw_app_logo(mid_x, top_y + cell * 2.30, cell * 3.20);
         draw_text("TETRIBOY NEO", mid_x, top_y + cell * 4.25, cell * 0.88, t.text_primary, true, 1);
-        draw_text("VERSION 1.0.1  •  MODERN RETRO", mid_x, top_y + cell * 5.30, cell * 0.34, t.text_highlight, true, 1);
+        draw_text("VERSION 1.0.2  •  MODERN RETRO", mid_x, top_y + cell * 5.30, cell * 0.34, t.text_highlight, true, 1);
 
-        draw_text("FALLING-BLOCK PUZZLE WITH", mid_x, top_y + cell * 6.35, cell * 0.32, t.text_secondary, false, 1);
-        draw_text("LAN CROSSPLAY, VS CPU & 2P LOCAL", mid_x, top_y + cell * 6.90, cell * 0.32, t.text_secondary, false, 1);
-        draw_text("LINUX  •  WINDOWS  •  ANDROID", mid_x, top_y + cell * 7.45, cell * 0.32, t.text_secondary, true, 1);
+        if (!update_tag.empty()) {
+            std::string upd = "UPDATE AVAILABLE: " + update_tag;
+            draw_text(upd.c_str(), mid_x, top_y + cell * 5.90, cell * 0.32, t.text_highlight, true, 1);
+        }
 
-        draw_text("UPDATES & SOURCE CODE:", mid_x, top_y + cell * 8.45, cell * 0.31, t.text_secondary, false, 1);
-        draw_text("github.com/darkside281/Tetriboy", mid_x, top_y + cell * 9.00, cell * 0.36, t.text_highlight, true, 1);
+        draw_text("FALLING-BLOCK PUZZLE WITH", mid_x, top_y + cell * 6.55, cell * 0.32, t.text_secondary, false, 1);
+        draw_text("LAN CROSSPLAY, VS CPU & 2P LOCAL", mid_x, top_y + cell * 7.10, cell * 0.32, t.text_secondary, false, 1);
+        draw_text("LINUX  •  WINDOWS  •  ANDROID", mid_x, top_y + cell * 7.65, cell * 0.32, t.text_secondary, true, 1);
+
+        draw_text("UPDATES & SOURCE CODE:", mid_x, top_y + cell * 8.55, cell * 0.31, t.text_secondary, false, 1);
+        draw_text("github.com/darkside281/Tetriboy", mid_x, top_y + cell * 9.10, cell * 0.36, t.text_highlight, true, 1);
 
         const char* items[] = {"OPEN GITHUB PAGE", "BACK"};
         double by = top_y + cell * 10.25;
@@ -953,17 +1111,17 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             : "ESC TO CLOSE";
         draw_text(ab_close, mid_x, top_y + cell * 13.75, cell * 0.30, t.text_secondary, false, 1);
     } else if (game.state() == GameState::Title) {
-        auto [mid_x, top_y] = draw_overlay_card(cell * 15.0);
+        auto [mid_x, top_y] = draw_overlay_card(cell * 15.6);
         double cw = board_w * 0.88;
-        draw_text("TETRIBOY", mid_x, top_y + cell * 0.58, cell * 1.14, t.text_primary, true, 1);
-        draw_text("MODERN RETRO EDITION  •  v1.0.1", mid_x, top_y + cell * 1.92, cell * 0.34, t.text_secondary, true, 1);
+        draw_text("TETRIBOY", mid_x, top_y + cell * 0.52, cell * 1.10, t.text_primary, true, 1);
+        draw_text("MODERN RETRO EDITION  •  v1.0.2", mid_x, top_y + cell * 1.82, cell * 0.33, t.text_secondary, true, 1);
 
-        const char* items[] = {"START SOLO", "2P LOCAL", "VS CPU", "LAN CO-OP / VS", "OPTIONS", "ABOUT", "QUIT GAME"};
-        double by = top_y + cell * 2.85;
-        double bh = cell * 1.18;
+        const char* items[] = {"START SOLO", "2P LOCAL", "VS CPU", "LAN CO-OP / VS", "STATS", "OPTIONS", "ABOUT", "QUIT GAME"};
+        double by = top_y + cell * 2.65;
+        double bh = cell * 1.08;
         double bw = cw - cell * 1.10;
         double bx = mid_x - bw * 0.5;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 8; ++i) {
             RectD r{bx, by, bw, bh * 0.84};
             menu_rows_.push_back(r);
             bool sel = (main_cursor == i);
@@ -975,17 +1133,21 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             cairo_stroke(cr_);
 
             std::string lbl = sel ? ("▶ " + std::string(items[i]) + " ◀") : items[i];
-            draw_text(lbl.c_str(), mid_x, by + cell * 0.14, cell * 0.40,
+            draw_text(lbl.c_str(), mid_x, by + cell * 0.12, cell * 0.38,
                       sel ? t.text_highlight : t.text_primary, true, 1);
             by += bh;
         }
 
         std::string theme_hint = std::string("[T] THEME: ") + t.name;
-        draw_text(theme_hint.c_str(), mid_x, top_y + cell * 12.15, cell * 0.33, t.text_secondary, true, 1);
+        draw_text(theme_hint.c_str(), mid_x, top_y + cell * 11.75, cell * 0.32, t.text_secondary, true, 1);
         const char* start_prompt = (pad_type == 2)
             ? "PRESS [✕] OR ENTER"
             : ((pad_type == 1) ? "PRESS [A] OR ENTER" : "CLICK OR PRESS ENTER");
-        draw_text(start_prompt, mid_x, top_y + cell * 12.85, cell * 0.30, t.text_secondary, false, 1);
+        draw_text(start_prompt, mid_x, top_y + cell * 12.35, cell * 0.29, t.text_secondary, false, 1);
+        if (!update_tag.empty()) {
+            std::string upd = "NEW UPDATE: " + update_tag + " (SEE ABOUT)";
+            draw_text(upd.c_str(), mid_x, top_y + cell * 13.05, cell * 0.29, t.text_highlight, true, 1);
+        }
     } else if (game.state() == GameState::Paused) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 10.4);
         double cw = board_w * 0.88;
@@ -1089,6 +1251,31 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
     unsigned char* data = cairo_image_surface_get_data(surface_);
     int stride = cairo_image_surface_get_stride(surface_);
     SDL_UpdateTexture(texture_, nullptr, data, stride);
+
+    // Achievement unlock toast banner
+    if (game.active_toast_id() >= 0 && game.active_toast_timer() > 0.0) {
+        static constexpr const char* ACH_TITLES[10] = {
+            "FIRST CLEAR", "FOUR-LINE PRO", "T-SPIN WIZARD", "COMBO CHAIN", "B2B STREAK",
+            "10K CLUB", "LINE CENTURION", "SPRINT FINISHER", "SURVIVOR", "ARENA VICTOR"
+        };
+        int tid = game.active_toast_id();
+        double ta = std::min(1.0, game.active_toast_timer() * 2.0);
+        double tw = std::min(lcd_w * 0.42, cell * 10.5);
+        double th = cell * 1.65;
+        double tx = lcd_x + lcd_w - tw - cell * 0.45;
+        double ty = lcd_y + cell * 0.45;
+        rounded_rect(tx, ty, tw, th, 8);
+        set_color(t.lcd_bg, 0.94 * ta);
+        cairo_fill_preserve(cr_);
+        set_color(t.text_highlight, 0.90 * ta);
+        cairo_set_line_width(cr_, 2.0);
+        cairo_stroke(cr_);
+        draw_achievement_icon(tid, tx + cell * 0.95, ty + th * 0.5, cell * 1.10, true, t);
+        draw_text("ACHIEVEMENT UNLOCKED!", tx + cell * 1.75, ty + cell * 0.30, cell * 0.30,
+                  t.text_secondary, true, 0, ta);
+        draw_text(ACH_TITLES[tid], tx + cell * 1.75, ty + cell * 0.80, cell * 0.42,
+                  t.text_highlight, true, 0, ta);
+    }
 
     SDL_RenderClear(sdl_renderer_);
     SDL_RenderCopy(sdl_renderer_, texture_, nullptr, nullptr);
@@ -1230,5 +1417,126 @@ void Renderer::draw_app_logo(double cx, double cy, double size) {
     cairo_set_source_rgba(cr_, 1.0, 1.0, 1.0, 0.16);
     cairo_set_line_width(cr_, 1.5);
     cairo_stroke(cr_);
+    cairo_restore(cr_);
+}
+
+void Renderer::draw_achievement_icon(int id, double cx, double cy, double size,
+                                     bool unlocked, const Theme& t) {
+    cairo_save(cr_);
+    double r = size * 0.46;
+    double a = unlocked ? 1.0 : 0.32;
+    const Color& fg = unlocked ? t.text_highlight : t.text_secondary;
+
+    // Badge circle background
+    cairo_arc(cr_, cx, cy, r, 0, 2 * M_PI);
+    set_color(unlocked ? t.text_highlight : t.text_primary, unlocked ? 0.18 : 0.06);
+    cairo_fill_preserve(cr_);
+    set_color(fg, 0.75 * a);
+    cairo_set_line_width(cr_, 1.4);
+    cairo_stroke(cr_);
+
+    set_color(fg, a);
+    cairo_set_line_width(cr_, std::max(1.3, size * 0.08));
+    cairo_set_line_cap(cr_, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr_, CAIRO_LINE_JOIN_ROUND);
+
+    double u = size * 0.22;
+    switch (id) {
+        case 0: // First Clear: glowing square block
+            rounded_rect(cx - u, cy - u, u * 2, u * 2, 2);
+            cairo_fill(cr_);
+            break;
+        case 1: // Four-Line Pro: 4 stacked horizontal bars
+            for (int k = 0; k < 4; ++k) {
+                double by = cy - u * 1.15 + k * u * 0.65;
+                rounded_rect(cx - u * 1.2, by, u * 2.4, u * 0.42, 1);
+                cairo_fill(cr_);
+            }
+            break;
+        case 2: // T-Spin Wizard: T-tetromino
+            rounded_rect(cx - u * 0.4, cy - u * 1.0, u * 0.8, u * 0.8, 1); cairo_fill(cr_);
+            rounded_rect(cx - u * 1.2, cy - u * 0.2, u * 0.8, u * 0.8, 1); cairo_fill(cr_);
+            rounded_rect(cx - u * 0.4, cy - u * 0.2, u * 0.8, u * 0.8, 1); cairo_fill(cr_);
+            rounded_rect(cx + u * 0.4, cy - u * 0.2, u * 0.8, u * 0.8, 1); cairo_fill(cr_);
+            break;
+        case 3: // Combo Chain: lightning bolt
+            cairo_move_to(cr_, cx + u * 0.2, cy - u * 1.3);
+            cairo_line_to(cr_, cx - u * 0.8, cy + u * 0.1);
+            cairo_line_to(cr_, cx + u * 0.1, cy + u * 0.1);
+            cairo_line_to(cr_, cx - u * 0.3, cy + u * 1.3);
+            cairo_line_to(cr_, cx + u * 0.8, cy - u * 0.1);
+            cairo_line_to(cr_, cx - u * 0.1, cy - u * 0.1);
+            cairo_close_path(cr_);
+            cairo_fill(cr_);
+            break;
+        case 4: // B2B Streak: double chevron up
+            cairo_move_to(cr_, cx - u * 0.9, cy + u * 0.1);
+            cairo_line_to(cr_, cx, cy - u * 0.8);
+            cairo_line_to(cr_, cx + u * 0.9, cy + u * 0.1);
+            cairo_stroke(cr_);
+            cairo_move_to(cr_, cx - u * 0.9, cy + u * 0.8);
+            cairo_line_to(cr_, cx, cy - u * 0.1);
+            cairo_line_to(cr_, cx + u * 0.9, cy + u * 0.8);
+            cairo_stroke(cr_);
+            break;
+        case 5: // 10K Club: trophy cup
+            cairo_move_to(cr_, cx - u * 0.9, cy - u * 0.9);
+            cairo_line_to(cr_, cx + u * 0.9, cy - u * 0.9);
+            cairo_line_to(cr_, cx + u * 0.5, cy + u * 0.2);
+            cairo_line_to(cr_, cx - u * 0.5, cy + u * 0.2);
+            cairo_close_path(cr_);
+            cairo_fill(cr_);
+            cairo_move_to(cr_, cx, cy + u * 0.2);
+            cairo_line_to(cr_, cx, cy + u * 0.9);
+            cairo_move_to(cr_, cx - u * 0.6, cy + u * 0.9);
+            cairo_line_to(cr_, cx + u * 0.6, cy + u * 0.9);
+            cairo_stroke(cr_);
+            break;
+        case 6: // Line Centurion: star
+            for (int k = 0; k < 5; ++k) {
+                double ang1 = -M_PI * 0.5 + k * 2.0 * M_PI / 5.0;
+                double ang2 = ang1 + M_PI / 5.0;
+                double x1 = cx + std::cos(ang1) * u * 1.25;
+                double y1 = cy + std::sin(ang1) * u * 1.25;
+                double x2 = cx + std::cos(ang2) * u * 0.52;
+                double y2 = cy + std::sin(ang2) * u * 0.52;
+                if (k == 0) cairo_move_to(cr_, x1, y1);
+                else cairo_line_to(cr_, x1, y1);
+                cairo_line_to(cr_, x2, y2);
+            }
+            cairo_close_path(cr_);
+            cairo_fill(cr_);
+            break;
+        case 7: // Sprint Finisher: stopwatch
+            cairo_arc(cr_, cx, cy + u * 0.15, u * 0.95, 0, 2 * M_PI);
+            cairo_stroke(cr_);
+            cairo_move_to(cr_, cx, cy + u * 0.15);
+            cairo_line_to(cr_, cx + u * 0.55, cy - u * 0.35);
+            cairo_move_to(cr_, cx - u * 0.35, cy - u * 1.05);
+            cairo_line_to(cr_, cx + u * 0.35, cy - u * 1.05);
+            cairo_stroke(cr_);
+            break;
+        case 8: // Survivor: shield
+            cairo_move_to(cr_, cx - u * 0.95, cy - u * 0.85);
+            cairo_line_to(cr_, cx + u * 0.95, cy - u * 0.85);
+            cairo_line_to(cr_, cx + u * 0.85, cy + u * 0.25);
+            cairo_line_to(cr_, cx, cy + u * 1.15);
+            cairo_line_to(cr_, cx - u * 0.85, cy + u * 0.25);
+            cairo_close_path(cr_);
+            cairo_fill(cr_);
+            break;
+        case 9: // Arena Victor: crown
+        default:
+            cairo_move_to(cr_, cx - u * 1.1, cy + u * 0.7);
+            cairo_line_to(cr_, cx - u * 1.1, cy - u * 0.6);
+            cairo_line_to(cr_, cx - u * 0.45, cy + u * 0.1);
+            cairo_line_to(cr_, cx, cy - u * 0.9);
+            cairo_line_to(cr_, cx + u * 0.45, cy + u * 0.1);
+            cairo_line_to(cr_, cx + u * 1.1, cy - u * 0.6);
+            cairo_line_to(cr_, cx + u * 1.1, cy + u * 0.7);
+            cairo_close_path(cr_);
+            cairo_fill(cr_);
+            break;
+    }
     cairo_restore(cr_);
 }

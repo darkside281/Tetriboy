@@ -152,6 +152,8 @@ void Game::start_new_game(SoloMode mode) {
     sfx_queue_.clear();
 
     state_ = GameState::Playing;
+    games_played_++;
+    save_high_score();
     if (solo_mode_ == SoloMode::Survival) {
         pending_garbage_ = 3;
         apply_pending_garbage();
@@ -184,6 +186,8 @@ void Game::return_to_title() {
 void Game::end_match_win() {
     if (state_ == GameState::Playing || state_ == GameState::LineClear || state_ == GameState::Paused) {
         state_ = GameState::GameOver;
+        total_wins_++;
+        unlock_achievement(9); // Arena Victor
         save_high_score();
         emit_sfx(SfxEvent::Tetris);
     }
@@ -315,6 +319,11 @@ void Game::update(double dt) {
         shake_timer_ = std::max(0.0, shake_timer_ - dt);
     }
 
+    if (toast_timer_ > 0.0) {
+        toast_timer_ = std::max(0.0, toast_timer_ - dt);
+        if (toast_timer_ <= 0.0) toast_id_ = -1;
+    }
+
     if (state_ == GameState::LineClear) {
         clear_timer_ += dt;
         if (clear_timer_ >= CLEAR_DURATION) {
@@ -347,6 +356,7 @@ void Game::update(double dt) {
             if (mode_timer_ > best_survival_time_) {
                 best_survival_time_ = mode_timer_;
             }
+            if (mode_timer_ >= 60.0) unlock_achievement(8); // Survivor
             double interval = std::max(5.0, 11.0 - (level_ - 1) * 0.50);
             survival_timer_ += dt;
             if (survival_timer_ >= interval) {
@@ -604,30 +614,44 @@ void Game::finish_line_clear() {
 
     bool is_difficult = (cleared == 4) || last_lock_tspin_;
     int pts = base * level_;
+    std::string popup_label = label;
     if (is_difficult && b2b_) {
         pts = (pts * 3) / 2;
-        if (cleared == 4 && !last_lock_tspin_) label = "B2B TETRIS!";
+        if (cleared == 4 && !last_lock_tspin_) popup_label = "B2B TETRIS!";
+        else if (last_lock_tspin_) popup_label = std::string("B2B ") + label;
+        unlock_achievement(4); // B2B Streak
     }
     b2b_ = is_difficult;
 
     combo_++;
+    if (combo_ > max_combo_) max_combo_ = combo_;
+    total_lines_ += cleared;
+    if (cleared == 4 && !last_lock_tspin_) total_tetrises_++;
+    if (last_lock_tspin_) total_tspins_++;
+
+    unlock_achievement(0); // First Clear
+    if (cleared == 4) unlock_achievement(1); // Four-Line Pro
+    if (last_lock_tspin_) unlock_achievement(2); // T-Spin Wizard
+    if (combo_ >= 4) unlock_achievement(3); // Combo Chain
+    if (total_lines_ >= 100) unlock_achievement(6); // Line Centurion
+
     if (combo_ > 0) {
         pts += 50 * combo_ * level_;
     }
 
     score_ += pts;
+    if (score_ >= 10000) unlock_achievement(5); // 10K Club
     if (solo_mode_ == SoloMode::Marathon && score_ > high_score_) {
         high_score_ = score_;
         new_record_ = true;
-        save_high_score();
     } else if (solo_mode_ == SoloMode::Ultra2m && score_ > best_ultra_score_) {
         best_ultra_score_ = score_;
         new_record_ = true;
-        save_high_score();
     }
+    save_high_score();
 
     double popup_y = clearing_rows_.front() - 0.5;
-    add_popup(std::string(label) + " +" + std::to_string(pts), COLS * 0.5, popup_y, is_difficult);
+    add_popup(popup_label + " +" + std::to_string(pts), COLS * 0.5, popup_y, is_difficult);
     if (combo_ > 0) {
         add_popup("COMBO x" + std::to_string(combo_), COLS * 0.5, popup_y + 1.1, false);
     }
@@ -656,6 +680,7 @@ void Game::finish_line_clear() {
         }
         clearing_rows_.clear();
         state_ = GameState::GameOver;
+        unlock_achievement(7); // Sprint Finisher
         save_high_score();
         emit_sfx(SfxEvent::Tetris);
         return;
@@ -809,6 +834,34 @@ std::string Game::highscore_path() const {
 #endif
 }
 
+void Game::unlock_achievement(int id) {
+    if (id < 0 || id >= 10) return;
+    uint32_t bit = (1u << id);
+    if ((achievements_mask_ & bit) == 0) {
+        achievements_mask_ |= bit;
+        toast_id_ = id;
+        toast_timer_ = 3.2;
+        emit_sfx(SfxEvent::LevelUp);
+        save_high_score();
+    }
+}
+
+int Game::unlocked_achievement_count() const {
+    int cnt = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (achievements_mask_ & (1u << i)) cnt++;
+    }
+    return cnt;
+}
+
+void Game::reset_achievements() {
+    achievements_mask_ = 0;
+    toast_id_ = -1;
+    toast_timer_ = 0.0;
+    save_high_score();
+    emit_sfx(SfxEvent::GameOver);
+}
+
 void Game::load_high_score() {
     std::ifstream in(highscore_path());
     if (in) {
@@ -816,6 +869,13 @@ void Game::load_high_score() {
         if (in >> best_sprint_time_) {}
         if (in >> best_ultra_score_) {}
         if (in >> best_survival_time_) {}
+        if (in >> games_played_) {}
+        if (in >> total_lines_) {}
+        if (in >> total_tetrises_) {}
+        if (in >> total_tspins_) {}
+        if (in >> max_combo_) {}
+        if (in >> total_wins_) {}
+        if (in >> achievements_mask_) {}
     }
 }
 
@@ -826,6 +886,10 @@ void Game::save_high_score() {
     std::ofstream out(path);
     if (out) {
         out << high_score_ << " " << best_sprint_time_ << " "
-            << best_ultra_score_ << " " << best_survival_time_;
+            << best_ultra_score_ << " " << best_survival_time_ << " "
+            << games_played_ << " " << total_lines_ << " "
+            << total_tetrises_ << " " << total_tspins_ << " "
+            << max_combo_ << " " << total_wins_ << " "
+            << achievements_mask_;
     }
 }

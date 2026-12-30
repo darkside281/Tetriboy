@@ -1,7 +1,10 @@
 package com.tetriboy.neo
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.random.Random
 
 enum class GameState { Title, Playing, Paused, LineClear, GameOver }
@@ -20,6 +23,27 @@ enum class SfxEvent { Move, Rotate, SoftDrop, HardDrop, Hold, LineClear, Tetris,
 data class Cell(var type: Int = -1, var flash: Float = 0f)
 
 data class ActivePiece(var type: Int = -1, var rot: Int = 0, var x: Int = 3, var y: Int = 0)
+
+data class Particle(
+    var x: Double,
+    var y: Double,
+    var vx: Double,
+    var vy: Double,
+    var life: Double,
+    val maxLife: Double,
+    val size: Double,
+    val colorIdx: Int
+)
+
+data class FloatingText(
+    val text: String,
+    var x: Double,
+    var y: Double,
+    val vy: Double,
+    var life: Double,
+    val maxLife: Double,
+    val highlight: Boolean
+)
 
 class TetrisGame {
     companion object {
@@ -137,6 +161,17 @@ class TetrisGame {
     var bestSurvivalTime = 0.0
     var newRecord = false
         private set
+    var gamesPlayed = 0
+    var totalLines = 0
+    var totalTetrises = 0
+    var totalTSpins = 0
+    var maxCombo = 0
+    var totalWins = 0
+    var achievementsMask = 0
+    var toastId = -1
+        private set
+    var toastTimer = 0.0
+        private set
     var lines = 0
         private set
     var level = 1
@@ -167,6 +202,9 @@ class TetrisGame {
     val clearingRows = mutableListOf<Int>()
     private var clearTimer = 0.0
     val clearProgress: Double get() = if (state == GameState.LineClear) min(1.0, clearTimer / CLEAR_DURATION) else 0.0
+
+    val particles = mutableListOf<Particle>()
+    val popups = mutableListOf<FloatingText>()
 
     private val sfxQueue = mutableListOf<SfxEvent>()
 
@@ -202,8 +240,11 @@ class TetrisGame {
         lockResets = 0
         clearingRows.clear()
         clearTimer = 0.0
+        particles.clear()
+        popups.clear()
         sfxQueue.clear()
         state = GameState.Playing
+        gamesPlayed++
         if (soloMode == SoloMode.SURVIVAL) {
             pendingGarbage = 3
             applyPendingGarbage()
@@ -230,9 +271,35 @@ class TetrisGame {
         outgoingGarbage = 0
     }
 
+    fun unlockedAchievementCount(): Int {
+        var c = 0
+        for (i in 0 until 10) if ((achievementsMask and (1 shl i)) != 0) c++
+        return c
+    }
+
+    fun resetAchievements() {
+        achievementsMask = 0
+        toastId = -1
+        toastTimer = 0.0
+        sfxQueue.add(SfxEvent.GameOver)
+    }
+
+    private fun unlockAchievement(id: Int) {
+        if (id !in 0..9) return
+        val bit = 1 shl id
+        if ((achievementsMask and bit) == 0) {
+            achievementsMask = achievementsMask or bit
+            toastId = id
+            toastTimer = 3.2
+            sfxQueue.add(SfxEvent.LevelUp)
+        }
+    }
+
     fun endMatchWin() {
         if (state == GameState.Playing || state == GameState.LineClear || state == GameState.Paused) {
             state = GameState.GameOver
+            totalWins++
+            unlockAchievement(9)
             sfxQueue.add(SfxEvent.Tetris)
         }
     }
@@ -303,6 +370,21 @@ class TetrisGame {
         return (0.8 - (l - 1) * 0.007).pow(l - 1)
     }
 
+    private fun addParticles(cx: Double, cy: Double, count: Int, colorIdx: Int, speed: Double) {
+        for (i in 0 until count) {
+            val angle = Random.nextDouble(0.0, 2.0 * PI)
+            val spd = speed * (0.4 + Random.nextDouble() * 0.8)
+            val life = 0.30 + Random.nextDouble() * 0.35
+            particles.add(
+                Particle(cx, cy, cos(angle) * spd, sin(angle) * spd - 2.2, life, life, 0.16, colorIdx)
+            )
+        }
+    }
+
+    private fun addPopup(text: String, x: Double, y: Double, highlight: Boolean) {
+        popups.add(FloatingText(text, x, y, -2.0, 0.95, 0.95, highlight))
+    }
+
     fun update(dt: Double) {
         for (r in 0 until ROWS) {
             for (c in 0 until COLS) {
@@ -310,6 +392,26 @@ class TetrisGame {
                     board[r][c].flash = (board[r][c].flash - (dt * 5.0).toFloat()).coerceAtLeast(0f)
                 }
             }
+        }
+        val pIt = particles.iterator()
+        while (pIt.hasNext()) {
+            val p = pIt.next()
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.vy += 12.0 * dt
+            p.life -= dt
+            if (p.life <= 0.0) pIt.remove()
+        }
+        val popIt = popups.iterator()
+        while (popIt.hasNext()) {
+            val pop = popIt.next()
+            pop.y += pop.vy * dt
+            pop.life -= dt
+            if (pop.life <= 0.0) popIt.remove()
+        }
+        if (toastTimer > 0.0) {
+            toastTimer = (toastTimer - dt).coerceAtLeast(0.0)
+            if (toastTimer <= 0.0) toastId = -1
         }
         if (state == GameState.LineClear) {
             clearTimer += dt
@@ -339,6 +441,7 @@ class TetrisGame {
                     bestSurvivalTime = modeTimer
                     newRecord = true
                 }
+                if (modeTimer >= 60.0) unlockAchievement(8)
                 val interval = (11.0 - (level - 1) * 0.50).coerceAtLeast(5.0)
                 survivalTimer += dt
                 if (survivalTimer >= interval) {
@@ -409,7 +512,10 @@ class TetrisGame {
             active.y += 1
             dist++
         }
-        if (dist > 0) lastWasRotate = false
+        if (dist > 0) {
+            lastWasRotate = false
+            addParticles(active.x + 2.0, active.y + 1.5, 6, active.type, 4.0)
+        }
         score += dist * 2
         if (score > highScore) highScore = score
         sfxQueue.add(SfxEvent.HardDrop)
@@ -501,6 +607,11 @@ class TetrisGame {
         if (clearingRows.isNotEmpty()) {
             clearTimer = 0.0
             state = GameState.LineClear
+            for (r in clearingRows) {
+                for (c in 0 until COLS step 2) {
+                    addParticles(c + 0.5, r + 0.5, 3, board[r][c].type.coerceAtLeast(0), 6.0)
+                }
+            }
             sfxQueue.add(if (clearingRows.size == 4) SfxEvent.Tetris else SfxEvent.LineClear)
         } else {
             combo = -1
@@ -536,13 +647,45 @@ class TetrisGame {
                 else -> 0
             }
         }
+        val label = if (lastLockTSpin) {
+            when (cleared) {
+                1 -> "T-SPIN SINGLE!"
+                2 -> "T-SPIN DOUBLE!"
+                3 -> "T-SPIN TRIPLE!"
+                else -> "T-SPIN!"
+            }
+        } else {
+            when (cleared) {
+                1 -> "SINGLE"
+                2 -> "DOUBLE"
+                3 -> "TRIPLE"
+                4 -> "TETRIS!"
+                else -> ""
+            }
+        }
         val isDifficult = (cleared == 4) || lastLockTSpin
         var pts = base * level
-        if (isDifficult && b2b) pts = (pts * 3) / 2
+        var popupLabel = label
+        if (isDifficult && b2b) {
+            pts = (pts * 3) / 2
+            if (cleared == 4 && !lastLockTSpin) popupLabel = "B2B TETRIS!"
+            else if (lastLockTSpin) popupLabel = "B2B $label"
+            unlockAchievement(4)
+        }
         b2b = isDifficult
         combo++
+        if (combo > maxCombo) maxCombo = combo
+        totalLines += cleared
+        if (cleared == 4 && !lastLockTSpin) totalTetrises++
+        if (lastLockTSpin) totalTSpins++
+        unlockAchievement(0)
+        if (cleared == 4) unlockAchievement(1)
+        if (lastLockTSpin) unlockAchievement(2)
+        if (combo >= 4) unlockAchievement(3)
+        if (totalLines >= 100) unlockAchievement(6)
         if (combo > 0) pts += 50 * combo * level
         score += pts
+        if (score >= 10000) unlockAchievement(5)
         if (soloMode == SoloMode.MARATHON && score > highScore) {
             highScore = score
             newRecord = true
@@ -551,10 +694,19 @@ class TetrisGame {
             newRecord = true
         }
 
+        val popupY = (clearingRows.firstOrNull() ?: 10) - 0.5
+        addPopup("$popupLabel +$pts", COLS * 0.5, popupY, isDifficult)
+        if (combo > 0) {
+            addPopup("COMBO x$combo", COLS * 0.5, popupY + 1.1, false)
+        }
+
         val oldLevel = level
         lines += cleared
         level = maxOf(startLevel, 1 + (lines / 10))
-        if (level > oldLevel) sfxQueue.add(SfxEvent.LevelUp)
+        if (level > oldLevel) {
+            sfxQueue.add(SfxEvent.LevelUp)
+            addPopup("LEVEL $level!", COLS * 0.5, 8.0, true)
+        }
 
         if (soloMode == SoloMode.INVISIBLE) {
             for (r in VISIBLE_START until ROWS) {
@@ -569,6 +721,7 @@ class TetrisGame {
                 bestSprintTime = modeTimer
                 newRecord = true
             }
+            unlockAchievement(7)
             clearingRows.clear()
             state = GameState.GameOver
             sfxQueue.add(SfxEvent.Tetris)

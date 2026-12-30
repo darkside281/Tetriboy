@@ -1,6 +1,6 @@
 !include "MUI2.nsh"
 
-Name "Tetriboy Neo v1.0.1"
+Name "Tetriboy Neo v1.0.2"
 OutFile "Tetriboy_Neo_Setup.exe"
 InstallDir "$PROGRAMFILES64\Tetriboy Neo"
 InstallDirRegKey HKLM "Software\TetriboyNeo" "Install_Dir"
@@ -25,7 +25,7 @@ Section "Tetriboy Neo" SecMain
 
     WriteRegStr HKLM "Software\TetriboyNeo" "Install_Dir" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TetriboyNeo" "DisplayName" "Tetriboy Neo"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TetriboyNeo" "DisplayVersion" "1.0.1"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TetriboyNeo" "DisplayVersion" "1.0.2"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\TetriboyNeo" "UninstallString" '"$INSTDIR\uninstall.exe"'
     WriteUninstaller "$INSTDIR\uninstall.exe"
 

@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 
 int main(int argc, char* argv[]) {
     (void)argc;
@@ -91,7 +93,43 @@ int main(int argc, char* argv[]) {
     int options_cursor = 0;
     bool about_open = false;
     int about_cursor = 0;
+    bool stats_open = false;
+    int stats_cursor = 0;
+    bool achievements_open = false;
+    int ach_cursor = 1;
+    int ach_reset_stage = 0;
     constexpr int OPTIONS_COUNT = 12;
+
+    std::mutex update_mtx;
+    std::string update_tag;
+    std::thread([&]() {
+        const char* cmd = "curl -s --max-time 4 -H \"User-Agent: TetriboyNeo\" https://api.github.com/repos/darkside281/Tetriboy/releases/latest";
+#ifdef _WIN32
+        FILE* fp = _popen(cmd, "r");
+#else
+        FILE* fp = popen(cmd, "r");
+#endif
+        if (!fp) return;
+        std::string body;
+        char buf[512];
+        while (std::fgets(buf, sizeof(buf), fp)) body += buf;
+#ifdef _WIN32
+        _pclose(fp);
+#else
+        pclose(fp);
+#endif
+        auto pos = body.find("\"tag_name\"");
+        if (pos == std::string::npos) return;
+        auto q1 = body.find('"', pos + 10);
+        if (q1 == std::string::npos) return;
+        auto q2 = body.find('"', q1 + 1);
+        if (q2 == std::string::npos) return;
+        std::string tag = body.substr(q1 + 1, q2 - q1 - 1);
+        if (!tag.empty() && tag != "v1.0.2") {
+            std::lock_guard<std::mutex> lk(update_mtx);
+            update_tag = tag;
+        }
+    }).detach();
 
     bool lan_open = false;
     int lan_cursor = 0;
@@ -382,6 +420,55 @@ int main(int argc, char* argv[]) {
                 }
                 return true;
             }
+            if (achievements_open) {
+                if (back) {
+                    achievements_open = false;
+                    ach_reset_stage = 0;
+                    stats_open = true;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (dy != 0) {
+                    ach_cursor = (ach_cursor + 1) % 2;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (confirm) {
+                    if (ach_cursor == 0) {
+                        if (ach_reset_stage < 3) {
+                            ach_reset_stage++;
+                            audio.play_sfx(SfxEvent::Move);
+                        } else {
+                            game.reset_achievements();
+                            ach_reset_stage = 0;
+                            ach_cursor = 1;
+                        }
+                    } else {
+                        achievements_open = false;
+                        ach_reset_stage = 0;
+                        stats_open = true;
+                        audio.play_sfx(SfxEvent::Move);
+                    }
+                }
+                return true;
+            }
+            if (stats_open) {
+                if (back) {
+                    stats_open = false;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (dy != 0) {
+                    stats_cursor = (stats_cursor + 1) % 2;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (confirm) {
+                    if (stats_cursor == 0) {
+                        stats_open = false;
+                        achievements_open = true;
+                        ach_cursor = 1;
+                        ach_reset_stage = 0;
+                        audio.play_sfx(SfxEvent::Rotate);
+                    } else {
+                        stats_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    }
+                }
+                return true;
+            }
             if (about_open) {
                 if (back) {
                     about_open = false;
@@ -402,7 +489,7 @@ int main(int argc, char* argv[]) {
             }
             if (game.state() == GameState::Title) {
                 if (dy != 0) {
-                    main_cursor = (main_cursor + (dy > 0 ? 1 : 6)) % 7;
+                    main_cursor = (main_cursor + (dy > 0 ? 1 : 7)) % 8;
                     audio.play_sfx(SfxEvent::Move);
                 } else if (confirm) {
                     if (main_cursor == 0) {
@@ -422,14 +509,18 @@ int main(int argc, char* argv[]) {
                         lan_editing_ip = false;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (main_cursor == 4) {
+                        stats_open = true;
+                        stats_cursor = 0;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (main_cursor == 5) {
                         options_open = true;
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (main_cursor == 5) {
+                    } else if (main_cursor == 6) {
                         about_open = true;
                         about_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (main_cursor == 6) {
+                    } else if (main_cursor == 7) {
                         running = false;
                     }
                 }
@@ -509,8 +600,8 @@ int main(int argc, char* argv[]) {
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                 Uint8 btn = ev.cbutton.button;
                 int slot = controller_slot(ev.cbutton.which);
-                if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
-                    if (game.state() == GameState::Paused && !options_open && !lan_open && !cpu_menu_open && !solo_menu_open && !about_open) {
+                if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || stats_open || achievements_open || game.state() != GameState::Playing) {
+                    if (game.state() == GameState::Paused && !options_open && !lan_open && !cpu_menu_open && !solo_menu_open && !about_open && !stats_open && !achievements_open) {
                         if (btn == SDL_CONTROLLER_BUTTON_START) {
                             game.toggle_pause();
                             audio.play_sfx(SfxEvent::Move);
@@ -607,7 +698,7 @@ int main(int argc, char* argv[]) {
                     int nx = (ev.caxis.value < -DEADZONE) ? -1 : (ev.caxis.value > DEADZONE ? 1 : 0);
                     if (nx != sx) {
                         sx = nx;
-                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
+                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || stats_open || achievements_open || game.state() != GameState::Playing) {
                             if (nx != 0) handle_menu_nav(nx, 0, false, false);
                         } else {
                             hd = nx;
@@ -621,7 +712,7 @@ int main(int argc, char* argv[]) {
                     int ny = (ev.caxis.value < -DEADZONE) ? -1 : (ev.caxis.value > DEADZONE ? 1 : 0);
                     if (ny != sy) {
                         sy = ny;
-                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
+                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || stats_open || achievements_open || game.state() != GameState::Playing) {
                             if (ny != 0) handle_menu_nav(0, ny, false, false);
                         } else {
                             dh = (ny > 0);
@@ -645,6 +736,8 @@ int main(int argc, char* argv[]) {
                     else if (cpu_menu_open) cpu_menu_cursor = row;
                     else if (solo_menu_open) solo_menu_cursor = row;
                     else if (about_open) about_cursor = row;
+                    else if (stats_open) stats_cursor = row;
+                    else if (achievements_open) ach_cursor = row;
                     else if (game.state() == GameState::Title || game.state() == GameState::Paused ||
                              game.state() == GameState::GameOver) {
                         main_cursor = row;
@@ -733,6 +826,47 @@ int main(int argc, char* argv[]) {
                             audio.play_sfx(SfxEvent::Move);
                         }
                     }
+                } else if (achievements_open) {
+                    if (!inside) {
+                        achievements_open = false;
+                        ach_reset_stage = 0;
+                        stats_open = true;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (row >= 0) {
+                        ach_cursor = row;
+                        if (row == 0) {
+                            if (ach_reset_stage < 3) {
+                                ach_reset_stage++;
+                                audio.play_sfx(SfxEvent::Move);
+                            } else {
+                                game.reset_achievements();
+                                ach_reset_stage = 0;
+                                ach_cursor = 1;
+                            }
+                        } else {
+                            achievements_open = false;
+                            ach_reset_stage = 0;
+                            stats_open = true;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
+                } else if (stats_open) {
+                    if (!inside) {
+                        stats_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (row >= 0) {
+                        stats_cursor = row;
+                        if (row == 0) {
+                            stats_open = false;
+                            achievements_open = true;
+                            ach_cursor = 1;
+                            ach_reset_stage = 0;
+                            audio.play_sfx(SfxEvent::Rotate);
+                        } else {
+                            stats_open = false;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
                 } else if (about_open) {
                     if (!inside) {
                         about_open = false;
@@ -766,14 +900,17 @@ int main(int argc, char* argv[]) {
                         lan_editing_ip = false;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (row == 4) {
+                        stats_open = true;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (row == 5) {
                         options_open = true;
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (row == 5) {
+                    } else if (row == 6) {
                         about_open = true;
                         about_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (row == 6) {
+                    } else if (row == 7) {
                         running = false;
                     }
                 } else if (game.state() == GameState::Paused && row >= 0) {
@@ -997,6 +1134,55 @@ int main(int argc, char* argv[]) {
                     }
                     continue;
                 }
+                if (achievements_open) {
+                    if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
+                        achievements_open = false;
+                        ach_reset_stage = 0;
+                        stats_open = true;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_UP || key == SDLK_w || key == SDLK_DOWN || key == SDLK_s) {
+                        ach_cursor = (ach_cursor + 1) % 2;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
+                        if (ach_cursor == 0) {
+                            if (ach_reset_stage < 3) {
+                                ach_reset_stage++;
+                                audio.play_sfx(SfxEvent::Move);
+                            } else {
+                                game.reset_achievements();
+                                ach_reset_stage = 0;
+                                ach_cursor = 1;
+                            }
+                        } else {
+                            achievements_open = false;
+                            ach_reset_stage = 0;
+                            stats_open = true;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
+                    continue;
+                }
+                if (stats_open) {
+                    if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
+                        stats_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_UP || key == SDLK_w || key == SDLK_DOWN || key == SDLK_s) {
+                        stats_cursor = (stats_cursor + 1) % 2;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
+                        if (stats_cursor == 0) {
+                            stats_open = false;
+                            achievements_open = true;
+                            ach_cursor = 1;
+                            ach_reset_stage = 0;
+                            audio.play_sfx(SfxEvent::Rotate);
+                        } else {
+                            stats_open = false;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
+                    continue;
+                }
                 if (about_open) {
                     if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
                         about_open = false;
@@ -1017,10 +1203,10 @@ int main(int argc, char* argv[]) {
                 }
                 if (game.state() == GameState::Title) {
                     if (key == SDLK_UP || key == SDLK_w) {
-                        main_cursor = (main_cursor + 6) % 7;
+                        main_cursor = (main_cursor + 7) % 8;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (key == SDLK_DOWN || key == SDLK_s) {
-                        main_cursor = (main_cursor + 1) % 7;
+                        main_cursor = (main_cursor + 1) % 8;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
                         if (main_cursor == 0) {
@@ -1040,14 +1226,17 @@ int main(int argc, char* argv[]) {
                             lan_editing_ip = false;
                             audio.play_sfx(SfxEvent::Move);
                         } else if (main_cursor == 4) {
+                            stats_open = true;
+                            audio.play_sfx(SfxEvent::Move);
+                        } else if (main_cursor == 5) {
                             options_open = true;
                             options_cursor = 0;
                             audio.play_sfx(SfxEvent::Move);
-                        } else if (main_cursor == 5) {
+                        } else if (main_cursor == 6) {
                             about_open = true;
                             about_cursor = 0;
                             audio.play_sfx(SfxEvent::Move);
-                        } else if (main_cursor == 6) {
+                        } else if (main_cursor == 7) {
                             running = false;
                         }
                     } else if (key == SDLK_ESCAPE) {
@@ -1355,9 +1544,16 @@ int main(int argc, char* argv[]) {
                 pad_type = 1; // Xbox / ROG Ally / Generic
             }
         }
+        std::string upd_copy;
+        {
+            std::lock_guard<std::mutex> lk(update_mtx);
+            upd_copy = update_tag;
+        }
         renderer.render(game, opts, lan, main_cursor, cpu_menu_open, cpu_menu_cursor,
                         solo_menu_open, solo_menu_cursor, about_open, about_cursor,
-                        pad_type, local_2p, local_2p ? &game2 : nullptr, total_time);
+                        stats_open, stats_cursor, achievements_open, ach_cursor, ach_reset_stage,
+                        upd_copy, pad_type, local_2p,
+                        local_2p ? &game2 : nullptr, total_time);
     }
 
     persist_settings();

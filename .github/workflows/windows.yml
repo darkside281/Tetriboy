@@ -56,8 +56,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view v1.0.1 2>$null
+          gh release view v1.0.2 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create v1.0.1 --title "Tetriboy Neo v1.0.1" --notes "Tetriboy Neo v1.0.1"
+            gh release create v1.0.2 --title "Tetriboy Neo v1.0.2" --notes "Tetriboy Neo v1.0.2"
           }
-          gh release upload v1.0.1 Tetriboy_Neo_Setup.exe Tetriboy_Neo-Windows-x86_64.zip --clobber
+          gh release upload v1.0.2 Tetriboy_Neo_Setup.exe Tetriboy_Neo-Windows-x86_64.zip --clobber

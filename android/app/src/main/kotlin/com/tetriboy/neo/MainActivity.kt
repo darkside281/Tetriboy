@@ -17,8 +17,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,13 +37,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.sin
@@ -81,6 +89,10 @@ class MainActivity : ComponentActivity() {
     private var selectedSoloMode by mutableStateOf(SoloMode.MARATHON)
     private var lanMenuOpen by mutableStateOf(false)
     private var aboutOpen by mutableStateOf(false)
+    private var statsOpen by mutableStateOf(false)
+    private var achievementsOpen by mutableStateOf(false)
+    private var achResetStage by mutableIntStateOf(0)
+    private var updateTag by mutableStateOf("")
     private var tick by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,7 +115,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
+        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen && !statsOpen && !achievementsOpen) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> { game.moveLeft(); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> { game.moveRight(); return true }
@@ -155,6 +167,13 @@ class MainActivity : ComponentActivity() {
         game.bestSprintTime = p.getFloat("best_sprint", 0f).toDouble()
         game.bestUltraScore = p.getInt("best_ultra", 0)
         game.bestSurvivalTime = p.getFloat("best_survival", 0f).toDouble()
+        game.gamesPlayed = p.getInt("games_played", 0)
+        game.totalLines = p.getInt("total_lines", 0)
+        game.totalTetrises = p.getInt("total_tetrises", 0)
+        game.totalTSpins = p.getInt("total_tspins", 0)
+        game.maxCombo = p.getInt("max_combo", 0)
+        game.totalWins = p.getInt("total_wins", 0)
+        game.achievementsMask = p.getInt("achievements_mask", 0)
         game.startLevel = startLevel
         sound.sfxEnabled = sfxEnabled
         sound.setMusicMode(bgmMode)
@@ -174,6 +193,13 @@ class MainActivity : ComponentActivity() {
             .putFloat("best_sprint", game.bestSprintTime.toFloat())
             .putInt("best_ultra", game.bestUltraScore)
             .putFloat("best_survival", game.bestSurvivalTime.toFloat())
+            .putInt("games_played", game.gamesPlayed)
+            .putInt("total_lines", game.totalLines)
+            .putInt("total_tetrises", game.totalTetrises)
+            .putInt("total_tspins", game.totalTSpins)
+            .putInt("max_combo", game.maxCombo)
+            .putInt("total_wins", game.totalWins)
+            .putInt("achievements_mask", game.achievementsMask)
             .apply()
     }
 
@@ -211,6 +237,28 @@ class MainActivity : ComponentActivity() {
                     scale = Random.nextFloat() * 0.22f + 0.56f,
                     alpha = Random.nextFloat() * 0.14f + 0.22f
                 )
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val conn = URL("https://api.github.com/repos/darkside281/Tetriboy/releases/latest")
+                        .openConnection() as HttpURLConnection
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 4000
+                    conn.setRequestProperty("User-Agent", "TetriboyNeo")
+                    if (conn.responseCode == 200) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val m = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)
+                        val tag = m?.groupValues?.getOrNull(1) ?: ""
+                        if (tag.isNotEmpty() && tag != "v1.0.2") {
+                            updateTag = tag
+                        }
+                    }
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
             }
         }
 
@@ -405,7 +453,7 @@ class MainActivity : ComponentActivity() {
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onTap = {
-                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
+                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen && !statsOpen && !achievementsOpen) {
                                             rotatePrimary()
                                         }
                                     }
@@ -418,7 +466,7 @@ class MainActivity : ComponentActivity() {
                                         dragAccumY = 0f
                                     },
                                     onDrag = { change, dragAmount ->
-                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
+                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen && !statsOpen && !achievementsOpen) {
                                             change.consume()
                                             dragAccumX += dragAmount.x
                                             dragAccumY += dragAmount.y
@@ -455,6 +503,40 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             drawPlayfield(game, theme, showGhost)
+                        }
+                    }
+
+                    // Achievement unlock toast banner
+                    if (game.toastId in 0..9 && game.toastTimer > 0.0) {
+                        val meta = ACHIEVEMENT_LIST[game.toastId]
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(theme.lcdBg.copy(alpha = 0.94f))
+                                .border(1.5.dp, theme.textHighlight, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AchievementIcon(game.toastId, true, theme, Modifier.size(26.dp))
+                            Column {
+                                Text(
+                                    "ACHIEVEMENT UNLOCKED!",
+                                    color = theme.textSecondary,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Text(
+                                    meta.first,
+                                    color = theme.textHighlight,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
 
@@ -650,17 +732,145 @@ class MainActivity : ComponentActivity() {
                             }
                             MenuBtn("BACK", theme) { lanMenuOpen = false }
                         }
+                    } else if (achievementsOpen) {
+                        val cnt = game.unlockedAchievementCount()
+                        MenuCard(theme, "ACHIEVEMENTS") {
+                            Text(
+                                "UNLOCKED: $cnt / 10  (${cnt * 10}%)",
+                                color = theme.textHighlight,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(theme.textPrimary.copy(alpha = 0.14f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(cnt / 10f)
+                                        .fillMaxHeight()
+                                        .background(theme.textHighlight)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 250.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                for (i in 0 until 10) {
+                                    val unl = (game.achievementsMask and (1 shl i)) != 0
+                                    val meta = ACHIEVEMENT_LIST[i]
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(theme.textPrimary.copy(alpha = if (unl) 0.14f else 0.04f))
+                                            .border(
+                                                1.dp,
+                                                (if (unl) theme.textHighlight else theme.textPrimary).copy(alpha = if (unl) 0.55f else 0.18f),
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AchievementIcon(i, unl, theme, Modifier.size(28.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                meta.first,
+                                                color = if (unl) theme.textHighlight else theme.textSecondary,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                            Text(
+                                                meta.second,
+                                                color = theme.textSecondary.copy(alpha = if (unl) 0.95f else 0.55f),
+                                                fontSize = 9.sp,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                        }
+                                        Text(
+                                            if (unl) "✓" else "LOCK",
+                                            color = (if (unl) theme.textHighlight else theme.textSecondary).copy(alpha = if (unl) 1f else 0.45f),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                            }
+                            val resetLabel = when (achResetStage) {
+                                1 -> "ARE YOU SURE? (1/3)"
+                                2 -> "REALLY RESET ALL? (2/3)"
+                                3 -> "FINAL WARNING! TAP TO WIPE"
+                                else -> "RESET ACHIEVEMENTS"
+                            }
+                            MenuBtn(resetLabel, theme, highlight = (achResetStage > 0)) {
+                                if (achResetStage < 3) {
+                                    achResetStage++
+                                } else {
+                                    game.resetAchievements()
+                                    savePrefs()
+                                    achResetStage = 0
+                                }
+                            }
+                            MenuBtn("BACK TO STATS", theme, highlight = (achResetStage == 0)) {
+                                achResetStage = 0
+                                achievementsOpen = false
+                                statsOpen = true
+                            }
+                        }
+                    } else if (statsOpen) {
+                        fun fmtTime(sec: Double): String {
+                            if (sec <= 0.0) return "--"
+                            val ds = (sec * 10.0).toInt()
+                            return "%d:%02d.%d".format(ds / 600, (ds / 10) % 60, ds % 10)
+                        }
+                        MenuCard(theme, "RECORDS & STATS") {
+                            StatRow("MARATHON HIGH", "${game.highScore}", theme, true)
+                            StatRow("40-LINE SPRINT", fmtTime(game.bestSprintTime), theme, true)
+                            StatRow("ULTRA (2 MIN)", "${game.bestUltraScore}", theme, true)
+                            StatRow("SURVIVAL BEST", fmtTime(game.bestSurvivalTime), theme, true)
+                            StatRow("GAMES PLAYED", "${game.gamesPlayed}", theme, false)
+                            StatRow("TOTAL LINES", "${game.totalLines}", theme, false)
+                            StatRow("TETRISES (4L)", "${game.totalTetrises}", theme, false)
+                            StatRow("T-SPINS", "${game.totalTSpins}", theme, false)
+                            StatRow("MAX COMBO", "x${game.maxCombo}", theme, false)
+                            StatRow("MATCH WINS", "${game.totalWins}", theme, false)
+                            MenuBtn("ACHIEVEMENTS (${game.unlockedAchievementCount()}/10)", theme, highlight = true) {
+                                statsOpen = false
+                                achResetStage = 0
+                                achievementsOpen = true
+                            }
+                            MenuBtn("BACK", theme) { statsOpen = false }
+                        }
                     } else if (aboutOpen) {
                         val uriHandler = LocalUriHandler.current
                         MenuCard(theme, "ABOUT") {
                             AppLogo(Modifier.size(72.dp))
                             Text(
-                                "TETRIBOY NEO  •  v1.0.1",
+                                "TETRIBOY NEO  •  v1.0.2",
                                 color = theme.textHighlight,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
                             )
+                            if (updateTag.isNotEmpty()) {
+                                Text(
+                                    "UPDATE AVAILABLE: $updateTag",
+                                    color = theme.textHighlight,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                             Text(
                                 "CROSS-PLATFORM PUZZLE GAME\nLAN CROSSPLAY • VS CPU • 6 THEMES",
                                 color = theme.textSecondary,
@@ -682,10 +892,21 @@ class MainActivity : ComponentActivity() {
                             MenuBtn("BACK", theme) { aboutOpen = false }
                         }
                     } else if (game.state == GameState.Title) {
-                        MenuCard(theme, "TETRIBOY", "MODERN RETRO EDITION • v1.0.1") {
+                        MenuCard(theme, "TETRIBOY", "MODERN RETRO EDITION • v1.0.2") {
+                            if (updateTag.isNotEmpty()) {
+                                Text(
+                                    "NEW UPDATE: $updateTag (SEE ABOUT)",
+                                    color = theme.textHighlight,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             MenuBtn("START SOLO", theme, highlight = true) { soloMenuOpen = true }
                             MenuBtn("VS CPU", theme) { cpuMenuOpen = true }
                             MenuBtn("LAN CO-OP / VS", theme) { lanMenuOpen = true }
+                            MenuBtn("STATS", theme) { statsOpen = true }
                             MenuBtn("OPTIONS", theme) { optionsOpen = true }
                             MenuBtn("ABOUT", theme) { aboutOpen = true }
                         }
@@ -771,6 +992,158 @@ class MainActivity : ComponentActivity() {
 }
 
 private val PIECE_NAMES = listOf("I", "O", "T", "S", "Z", "J", "L")
+
+private val ACHIEVEMENT_LIST = listOf(
+    "FIRST CLEAR" to "Clear your first line",
+    "FOUR-LINE PRO" to "Score a 4-line Tetris",
+    "T-SPIN WIZARD" to "Clear lines with a T-Spin",
+    "COMBO CHAIN" to "Reach a 4x combo or higher",
+    "B2B STREAK" to "Back-to-Back Tetris or T-Spin",
+    "10K CLUB" to "Score 10,000+ in one game",
+    "LINE CENTURION" to "Clear 100 lifetime lines",
+    "SPRINT FINISHER" to "Finish 40-Line Sprint",
+    "SURVIVOR" to "Last 60s in Survival mode",
+    "ARENA VICTOR" to "Win a CPU or LAN match"
+)
+
+@Composable
+private fun AchievementIcon(id: Int, unlocked: Boolean, theme: GameTheme, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val r = size.minDimension * 0.46f
+        val a = if (unlocked) 1f else 0.32f
+        val fg = if (unlocked) theme.textHighlight else theme.textSecondary
+
+        drawCircle(
+            color = (if (unlocked) theme.textHighlight else theme.textPrimary).copy(alpha = if (unlocked) 0.18f else 0.06f),
+            radius = r,
+            center = Offset(cx, cy)
+        )
+        drawCircle(
+            color = fg.copy(alpha = 0.75f * a),
+            radius = r,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2.5f)
+        )
+
+        val u = size.minDimension * 0.22f
+        val col = fg.copy(alpha = a)
+        val strokeW = (size.minDimension * 0.08f).coerceAtLeast(2.2f)
+        when (id) {
+            0 -> drawRoundRect(col, Offset(cx - u, cy - u), Size(u * 2, u * 2), CornerRadius(3f, 3f))
+            1 -> for (k in 0 until 4) {
+                val by = cy - u * 1.15f + k * u * 0.65f
+                drawRoundRect(col, Offset(cx - u * 1.2f, by), Size(u * 2.4f, u * 0.42f), CornerRadius(2f, 2f))
+            }
+            2 -> {
+                drawRoundRect(col, Offset(cx - u * 0.4f, cy - u), Size(u * 0.8f, u * 0.8f), CornerRadius(2f, 2f))
+                drawRoundRect(col, Offset(cx - u * 1.2f, cy - u * 0.2f), Size(u * 0.8f, u * 0.8f), CornerRadius(2f, 2f))
+                drawRoundRect(col, Offset(cx - u * 0.4f, cy - u * 0.2f), Size(u * 0.8f, u * 0.8f), CornerRadius(2f, 2f))
+                drawRoundRect(col, Offset(cx + u * 0.4f, cy - u * 0.2f), Size(u * 0.8f, u * 0.8f), CornerRadius(2f, 2f))
+            }
+            3 -> {
+                val p = Path().apply {
+                    moveTo(cx + u * 0.2f, cy - u * 1.3f)
+                    lineTo(cx - u * 0.8f, cy + u * 0.1f)
+                    lineTo(cx + u * 0.1f, cy + u * 0.1f)
+                    lineTo(cx - u * 0.3f, cy + u * 1.3f)
+                    lineTo(cx + u * 0.8f, cy - u * 0.1f)
+                    lineTo(cx - u * 0.1f, cy - u * 0.1f)
+                    close()
+                }
+                drawPath(p, col)
+            }
+            4 -> {
+                val p = Path().apply {
+                    moveTo(cx - u * 0.9f, cy + u * 0.1f); lineTo(cx, cy - u * 0.8f); lineTo(cx + u * 0.9f, cy + u * 0.1f)
+                    moveTo(cx - u * 0.9f, cy + u * 0.8f); lineTo(cx, cy - u * 0.1f); lineTo(cx + u * 0.9f, cy + u * 0.8f)
+                }
+                drawPath(p, col, style = Stroke(width = strokeW, cap = StrokeCap.Round))
+            }
+            5 -> {
+                val cup = Path().apply {
+                    moveTo(cx - u * 0.9f, cy - u * 0.9f)
+                    lineTo(cx + u * 0.9f, cy - u * 0.9f)
+                    lineTo(cx + u * 0.5f, cy + u * 0.2f)
+                    lineTo(cx - u * 0.5f, cy + u * 0.2f)
+                    close()
+                }
+                drawPath(cup, col)
+                drawLine(col, Offset(cx, cy + u * 0.2f), Offset(cx, cy + u * 0.9f), strokeW)
+                drawLine(col, Offset(cx - u * 0.6f, cy + u * 0.9f), Offset(cx + u * 0.6f, cy + u * 0.9f), strokeW)
+            }
+            6 -> {
+                val star = Path()
+                for (k in 0 until 5) {
+                    val a1 = -PI * 0.5 + k * 2.0 * PI / 5.0
+                    val a2 = a1 + PI / 5.0
+                    val x1 = cx + (kotlin.math.cos(a1) * u * 1.25f).toFloat()
+                    val y1 = cy + (sin(a1) * u * 1.25f).toFloat()
+                    val x2 = cx + (kotlin.math.cos(a2) * u * 0.52f).toFloat()
+                    val y2 = cy + (sin(a2) * u * 0.52f).toFloat()
+                    if (k == 0) star.moveTo(x1, y1) else star.lineTo(x1, y1)
+                    star.lineTo(x2, y2)
+                }
+                star.close()
+                drawPath(star, col)
+            }
+            7 -> {
+                drawCircle(col, u * 0.95f, Offset(cx, cy + u * 0.15f), style = Stroke(width = strokeW))
+                drawLine(col, Offset(cx, cy + u * 0.15f), Offset(cx + u * 0.55f, cy - u * 0.35f), strokeW)
+                drawLine(col, Offset(cx - u * 0.35f, cy - u * 1.05f), Offset(cx + u * 0.35f, cy - u * 1.05f), strokeW)
+            }
+            8 -> {
+                val sh = Path().apply {
+                    moveTo(cx - u * 0.95f, cy - u * 0.85f)
+                    lineTo(cx + u * 0.95f, cy - u * 0.85f)
+                    lineTo(cx + u * 0.85f, cy + u * 0.25f)
+                    lineTo(cx, cy + u * 1.15f)
+                    lineTo(cx - u * 0.85f, cy + u * 0.25f)
+                    close()
+                }
+                drawPath(sh, col)
+            }
+            else -> {
+                val cr = Path().apply {
+                    moveTo(cx - u * 1.1f, cy + u * 0.7f)
+                    lineTo(cx - u * 1.1f, cy - u * 0.6f)
+                    lineTo(cx - u * 0.45f, cy + u * 0.1f)
+                    lineTo(cx, cy - u * 0.9f)
+                    lineTo(cx + u * 0.45f, cy + u * 0.1f)
+                    lineTo(cx + u * 1.1f, cy - u * 0.6f)
+                    lineTo(cx + u * 1.1f, cy + u * 0.7f)
+                    close()
+                }
+                drawPath(cr, col)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: String, theme: GameTheme, highlight: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            label,
+            color = theme.textSecondary,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Text(
+            value,
+            color = if (highlight) theme.textHighlight else theme.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
 
 @Composable
 private fun AppLogo(modifier: Modifier = Modifier) {
@@ -1087,6 +1460,40 @@ private fun DrawScope.drawPlayfield(game: TetrisGame, theme: GameTheme, showGhos
             size = Size(gw, gh),
             cornerRadius = CornerRadius(3f, 3f)
         )
+    }
+
+    // Particles
+    for (p in game.particles) {
+        val alpha = (p.life / p.maxLife).toFloat().coerceIn(0f, 1f)
+        val px = bx + p.x.toFloat() * cell
+        val py = by + (p.y.toFloat() - TetrisGame.VISIBLE_START) * cell
+        val sz = p.size.toFloat() * cell
+        val col = if (p.colorIdx in 0..6) theme.pieceFill[p.colorIdx] else theme.textHighlight
+        drawRoundRect(
+            color = col.copy(alpha = alpha),
+            topLeft = Offset(px - sz * 0.5f, py - sz * 0.5f),
+            size = Size(sz, sz),
+            cornerRadius = CornerRadius(sz * 0.25f, sz * 0.25f)
+        )
+    }
+
+    // Floating combo / T-Spin / Tetris popups
+    if (game.popups.isNotEmpty()) {
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
+            textSize = (cell * 0.52f).coerceAtLeast(18f)
+        }
+        val canvas = drawContext.canvas.nativeCanvas
+        for (pop in game.popups) {
+            val alpha = (pop.life / pop.maxLife).toFloat().coerceIn(0f, 1f)
+            val px = bx + pop.x.toFloat() * cell
+            val py = by + (pop.y.toFloat() - TetrisGame.VISIBLE_START) * cell
+            val baseCol = if (pop.highlight) theme.textHighlight else theme.textPrimary
+            paint.color = baseCol.copy(alpha = alpha).toArgb()
+            canvas.drawText(pop.text, px, py, paint)
+        }
     }
 }
 
