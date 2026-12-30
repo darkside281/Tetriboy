@@ -4,6 +4,10 @@
 #include <cstdio>
 #include <pango/pangocairo.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 Renderer::Renderer(SDL_Renderer* sdl_renderer, int width, int height)
     : sdl_renderer_(sdl_renderer) {
     recreate_buffers(width, height);
