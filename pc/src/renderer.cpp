@@ -465,9 +465,9 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         }
 
         // ---------------- LEFT HUD PANEL ----------------
-        double hud_gap = cell * 0.55;
-        double max_side = (board_x - lcd_x) - hud_gap - lcd_w * 0.015;
-        double side_w = std::min(max_side, cell * 8.2);
+        double hud_gap = cell * 0.50;
+        double max_side = (board_x - lcd_x) - hud_gap - lcd_w * 0.016;
+        double side_w = opts.wide_screen ? max_side : std::min(max_side, cell * 8.2);
         double left_x = board_x - hud_gap - side_w;
         double panel_pad = cell * 0.45;
         double box_r = 6.0;
@@ -559,7 +559,7 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         draw_text(t.subtitle, left_x + side_w * 0.5, stats_y + stats_h - cell * 0.78,
                   cell * 0.32, t.text_secondary, false, 1);
 
-        // ---------------- RIGHT HUD PANEL ----------------
+    // ---------------- RIGHT HUD PANEL ----------------
         double right_x = board_x + board_w + hud_gap;
         double right_w = side_w;
 
