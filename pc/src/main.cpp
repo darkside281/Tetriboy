@@ -1085,8 +1085,19 @@ int main(int argc, char* argv[]) {
             opp_label,
             vs_cpu ? cpu_opp : net.opponent()
         };
+        int pad_type = 0;
+        if (controller) {
+            SDL_GameControllerType ct = SDL_GameControllerGetType(controller);
+            if (ct == SDL_CONTROLLER_TYPE_PS3 ||
+                ct == SDL_CONTROLLER_TYPE_PS4 ||
+                ct == SDL_CONTROLLER_TYPE_PS5) {
+                pad_type = 2; // PlayStation
+            } else {
+                pad_type = 1; // Xbox / ROG Ally / Generic
+            }
+        }
         renderer.render(game, opts, lan, main_cursor, cpu_menu_open, cpu_menu_cursor,
-                        solo_menu_open, solo_menu_cursor, total_time);
+                        solo_menu_open, solo_menu_cursor, pad_type, total_time);
     }
 
     persist_settings();

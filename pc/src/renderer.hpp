@@ -42,7 +42,7 @@ public:
     void resize(int width, int height);
     void render(const Game& game, const OptionsView& opts, const LanView& lan,
                 int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
-                bool solo_menu_open, int solo_menu_cursor, double time_sec);
+                bool solo_menu_open, int solo_menu_cursor, int pad_type, double time_sec);
 
     // Hit-test menu rows in drawable pixel coordinates.
     // Returns true if (mx, my) is inside the active menu card; out_row is -1 if not on a row.

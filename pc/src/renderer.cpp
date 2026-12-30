@@ -231,7 +231,7 @@ void Renderer::update_and_draw_bg_pieces(double lcd_x, double lcd_y, double lcd_
 
 void Renderer::render(const Game& game, const OptionsView& opts, const LanView& lan,
                       int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
-                      bool solo_menu_open, int solo_menu_cursor, double time_sec) {
+                      bool solo_menu_open, int solo_menu_cursor, int pad_type, double time_sec) {
     const Theme& t = THEMES[opts.theme_idx % THEMES.size()];
 
     // 1. Outer window background
@@ -902,7 +902,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
 
         std::string theme_hint = std::string("[T] THEME: ") + t.name;
         draw_text(theme_hint.c_str(), mid_x, top_y + cell * 10.95, cell * 0.34, t.text_secondary, true, 1);
-        draw_text("CLICK OR PRESS ENTER", mid_x, top_y + cell * 11.65, cell * 0.31, t.text_secondary, false, 1);
+        const char* start_prompt = (pad_type == 2)
+            ? "PRESS [✕] OR ENTER"
+            : ((pad_type == 1) ? "PRESS [A] OR ENTER" : "CLICK OR PRESS ENTER");
+        draw_text(start_prompt, mid_x, top_y + cell * 11.65, cell * 0.31, t.text_secondary, false, 1);
     } else if (game.state() == GameState::Paused) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 10.4);
         double cw = board_w * 0.88;
