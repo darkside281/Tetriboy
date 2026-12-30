@@ -39,8 +39,10 @@ EOF
 chmod +x "$APPDIR/AppRun"
 
 OUT="$ROOT/Tetriboy_Neo-x86_64.AppImage"
-rm -f "$OUT"
-ARCH=x86_64 appimagetool "$APPDIR" "$OUT"
+rm -f "$OUT" "$OUT.zsync"
+UPD_INFO="gh-releases-zsync|darkside281|Tetriboy|latest|Tetriboy_Neo-*x86_64.AppImage.zsync"
+ARCH=x86_64 appimagetool -u "$UPD_INFO" "$APPDIR" "$OUT"
 rm -rf "$APPDIR"
 
 echo "Built: $OUT"
+ls -lh "$OUT" "$OUT.zsync"
