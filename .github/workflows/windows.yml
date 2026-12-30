@@ -29,6 +29,7 @@ jobs:
             mingw-w64-x86_64-cairo
             mingw-w64-x86_64-pango
             mingw-w64-x86_64-libvorbis
+            mingw-w64-x86_64-nsis
             zip
 
       - name: Build tetriboy.exe
@@ -45,9 +46,18 @@ jobs:
           cd dist
           zip -r ../Tetriboy_Neo-Windows-x86_64.zip Tetriboy_Neo
 
+      - name: Build Windows Installer (.exe)
+        run: |
+          makensis pc/installer.nsi
+          mv pc/Tetriboy_Neo_Setup.exe ./Tetriboy_Neo_Setup.exe
+
       - name: Upload Windows Release Asset
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v1.0.0 Tetriboy_Neo-Windows-x86_64.zip --clobber
+          gh release view v1.0.1 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v1.0.1 --title "Tetriboy Neo v1.0.1" --notes "Tetriboy Neo v1.0.1"
+          }
+          gh release upload v1.0.1 Tetriboy_Neo_Setup.exe Tetriboy_Neo-Windows-x86_64.zip --clobber

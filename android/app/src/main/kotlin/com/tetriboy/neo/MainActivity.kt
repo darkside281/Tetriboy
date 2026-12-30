@@ -1,7 +1,11 @@
 package com.tetriboy.neo
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,8 +30,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var sfxEnabled by mutableStateOf(true)
     private var bgmMode by mutableStateOf(BgmMode.CHIPTUNE1)
     private var startLevel by mutableIntStateOf(1)
+    private var hapticsEnabled by mutableStateOf(true)
+    private var swapRotate by mutableStateOf(false)
     private var lanIp by mutableStateOf("127.0.0.1")
 
     private var optionsOpen by mutableStateOf(false)
@@ -70,6 +80,7 @@ class MainActivity : ComponentActivity() {
     private var soloMenuOpen by mutableStateOf(false)
     private var selectedSoloMode by mutableStateOf(SoloMode.MARATHON)
     private var lanMenuOpen by mutableStateOf(false)
+    private var aboutOpen by mutableStateOf(false)
     private var tick by mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,14 +103,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen) {
+        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> { game.moveLeft(); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> { game.moveRight(); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> { game.softDrop(); return true }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_SPACE -> { game.hardDrop(); return true }
-                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_X -> { game.rotateCw(); return true }
-                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_Z -> { game.rotateCcw(); return true }
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_X -> { rotatePrimary(); return true }
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_Z -> { rotateSecondary(); return true }
                 KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_C -> {
                     game.holdPiece(); return true
                 }
@@ -107,6 +118,26 @@ class MainActivity : ComponentActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun rotatePrimary() {
+        if (swapRotate) game.rotateCcw() else game.rotateCw()
+    }
+
+    private fun rotateSecondary() {
+        if (swapRotate) game.rotateCw() else game.rotateCcw()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateMs(ms: Long, amplitude: Int = 180) {
+        if (!hapticsEnabled) return
+        val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        vibrator?.vibrate(VibrationEffect.createOneShot(ms, amplitude.coerceIn(1, 255)))
     }
 
     private fun loadPrefs() {
@@ -117,6 +148,8 @@ class MainActivity : ComponentActivity() {
         val mIdx = p.getInt("bgm_mode", if (p.getBoolean("bgm_enabled", true)) 0 else 4)
         bgmMode = BgmMode.entries.getOrElse(mIdx) { BgmMode.CHIPTUNE1 }
         startLevel = p.getInt("start_level", 1).coerceIn(1, 15)
+        hapticsEnabled = p.getBoolean("haptics_enabled", true)
+        swapRotate = p.getBoolean("swap_rotate", false)
         lanIp = p.getString("lan_ip", "127.0.0.1") ?: "127.0.0.1"
         game.highScore = p.getInt("high_score", 0)
         game.bestSprintTime = p.getFloat("best_sprint", 0f).toDouble()
@@ -134,6 +167,8 @@ class MainActivity : ComponentActivity() {
             .putBoolean("sfx_enabled", sfxEnabled)
             .putInt("bgm_mode", bgmMode.ordinal)
             .putInt("start_level", startLevel)
+            .putBoolean("haptics_enabled", hapticsEnabled)
+            .putBoolean("swap_rotate", swapRotate)
             .putString("lan_ip", lanIp)
             .putInt("high_score", game.highScore)
             .putFloat("best_sprint", game.bestSprintTime.toFloat())
@@ -277,8 +312,17 @@ class MainActivity : ComponentActivity() {
                 }
                 prevState = game.state
 
-                for (ev in game.consumeSfx()) sound.playSfx(ev)
+                for (ev in game.consumeSfx()) {
+                    sound.playSfx(ev)
+                    when (ev) {
+                        SfxEvent.HardDrop -> vibrateMs(25L, 100)
+                        SfxEvent.LineClear -> vibrateMs(45L, 160)
+                        SfxEvent.Tetris -> vibrateMs(95L, 255)
+                        else -> {}
+                    }
+                }
                 sound.bgmPlaying = (game.state == GameState.Playing || game.state == GameState.LineClear)
+                sound.titleMusic = (game.state == GameState.Title)
                 tick++
                 delay(16L)
             }
@@ -361,8 +405,8 @@ class MainActivity : ComponentActivity() {
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onTap = {
-                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen) {
-                                            game.rotateCw()
+                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
+                                            rotatePrimary()
                                         }
                                     }
                                 )
@@ -374,7 +418,7 @@ class MainActivity : ComponentActivity() {
                                         dragAccumY = 0f
                                     },
                                     onDrag = { change, dragAmount ->
-                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen) {
+                                        if (game.state == GameState.Playing && !optionsOpen && !lanMenuOpen && !cpuMenuOpen && !aboutOpen) {
                                             change.consume()
                                             dragAccumX += dragAmount.x
                                             dragAccumY += dragAmount.y
@@ -545,6 +589,14 @@ class MainActivity : ComponentActivity() {
                                 game.startLevel = startLevel
                                 savePrefs()
                             }
+                            MenuBtn("HAPTICS: ${if (hapticsEnabled) "ON" else "OFF"}", theme) {
+                                hapticsEnabled = !hapticsEnabled
+                                savePrefs()
+                            }
+                            MenuBtn("SWAP ROTATE: ${if (swapRotate) "ON" else "OFF"}", theme) {
+                                swapRotate = !swapRotate
+                                savePrefs()
+                            }
                             MenuBtn("BACK", theme, highlight = true) { optionsOpen = false }
                         }
                     } else if (soloMenuOpen) {
@@ -598,12 +650,44 @@ class MainActivity : ComponentActivity() {
                             }
                             MenuBtn("BACK", theme) { lanMenuOpen = false }
                         }
+                    } else if (aboutOpen) {
+                        val uriHandler = LocalUriHandler.current
+                        MenuCard(theme, "ABOUT") {
+                            AppLogo(Modifier.size(72.dp))
+                            Text(
+                                "TETRIBOY NEO  •  v1.0.1",
+                                color = theme.textHighlight,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                "CROSS-PLATFORM PUZZLE GAME\nLAN CROSSPLAY • VS CPU • 6 THEMES",
+                                color = theme.textSecondary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                "UPDATES & SOURCE:\ngithub.com/darkside281/Tetriboy",
+                                color = theme.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                textAlign = TextAlign.Center
+                            )
+                            MenuBtn("OPEN GITHUB", theme, highlight = true) {
+                                uriHandler.openUri("https://github.com/darkside281/Tetriboy")
+                            }
+                            MenuBtn("BACK", theme) { aboutOpen = false }
+                        }
                     } else if (game.state == GameState.Title) {
-                        MenuCard(theme, "TETRIBOY", "MODERN RETRO EDITION") {
+                        MenuCard(theme, "TETRIBOY", "MODERN RETRO EDITION • v1.0.1") {
                             MenuBtn("START SOLO", theme, highlight = true) { soloMenuOpen = true }
                             MenuBtn("VS CPU", theme) { cpuMenuOpen = true }
                             MenuBtn("LAN CO-OP / VS", theme) { lanMenuOpen = true }
                             MenuBtn("OPTIONS", theme) { optionsOpen = true }
+                            MenuBtn("ABOUT", theme) { aboutOpen = true }
                         }
                     } else if (game.state == GameState.Paused) {
                         MenuCard(theme, "PAUSED") {
@@ -678,8 +762,8 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ActionCircle("↺", theme) { game.rotateCcw() }
-                    ActionCircle("↻", theme, accent = true) { game.rotateCw() }
+                    ActionCircle("↺", theme) { rotateSecondary() }
+                    ActionCircle("↻", theme, accent = true) { rotatePrimary() }
                 }
             }
         }
@@ -687,6 +771,128 @@ class MainActivity : ComponentActivity() {
 }
 
 private val PIECE_NAMES = listOf("I", "O", "T", "S", "Z", "J", "L")
+
+@Composable
+private fun AppLogo(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val s = size.minDimension / 108f
+        val clip = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    0f, 0f, 108f * s, 108f * s,
+                    CornerRadius(24f * s, 24f * s)
+                )
+            )
+        }
+        clipPath(clip) {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFF1E1B4B), Color(0xFF0F172A), Color(0xFF042F2E)),
+                    start = Offset.Zero,
+                    end = Offset(108f * s, 108f * s)
+                ),
+                size = Size(108f * s, 108f * s)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF38BDF8).copy(alpha = 0.28f),
+                        Color(0xFF2DD4BF).copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = Offset(54f * s, 48f * s),
+                    radius = 44f * s
+                ),
+                radius = 44f * s,
+                center = Offset(54f * s, 48f * s)
+            )
+            val ribBrush = Brush.linearGradient(
+                colors = listOf(Color(0xFF2DD4BF), Color(0xFF38BDF8), Color(0xFFA855F7)),
+                start = Offset(14f * s, 66f * s),
+                end = Offset(94f * s, 35f * s)
+            )
+            val echoPath = Path().apply {
+                moveTo(18f * s, 72f * s)
+                quadraticTo(42f * s, 38f * s, 62f * s, 56f * s)
+                quadraticTo(77f * s, 68f * s, 92f * s, 46f * s)
+            }
+            drawPath(echoPath, brush = ribBrush, alpha = 0.48f, style = Stroke(width = 3.2f * s, cap = StrokeCap.Round))
+            val mainPath = Path().apply {
+                moveTo(14f * s, 66f * s)
+                quadraticTo(38f * s, 24f * s, 58f * s, 46f * s)
+                quadraticTo(74f * s, 64f * s, 94f * s, 35f * s)
+            }
+            drawPath(mainPath, brush = ribBrush, alpha = 0.95f, style = Stroke(width = 6.8f * s, cap = StrokeCap.Round))
+
+            fun cell(x: Float, y: Float, sz: Float, fill: Color, stroke: Color, a: Float = 1f) {
+                drawRoundRect(
+                    color = fill.copy(alpha = a),
+                    topLeft = Offset(x * s, y * s),
+                    size = Size(sz * s, sz * s),
+                    cornerRadius = CornerRadius(2f * s, 2f * s)
+                )
+                drawRoundRect(
+                    color = stroke.copy(alpha = a),
+                    topLeft = Offset(x * s, y * s),
+                    size = Size(sz * s, sz * s),
+                    cornerRadius = CornerRadius(2f * s, 2f * s),
+                    style = Stroke(width = 0.9f * s)
+                )
+            }
+
+            // T (Teal)
+            cell(26f, 18f, 9f, Color(0xFF2DD4BF), Color(0xFF5EEAD4))
+            cell(17f, 27f, 9f, Color(0xFF2DD4BF), Color(0xFF5EEAD4))
+            cell(26f, 27f, 9f, Color(0xFF2DD4BF), Color(0xFF5EEAD4))
+            cell(35f, 27f, 9f, Color(0xFF2DD4BF), Color(0xFF5EEAD4))
+            // L (Violet)
+            cell(74f, 14f, 8.5f, Color(0xFFA855F7), Color(0xFFE9D5FF))
+            cell(74f, 22.5f, 8.5f, Color(0xFFA855F7), Color(0xFFE9D5FF))
+            cell(74f, 31f, 8.5f, Color(0xFFA855F7), Color(0xFFE9D5FF))
+            cell(82.5f, 31f, 8.5f, Color(0xFFA855F7), Color(0xFFE9D5FF))
+            // O (Sky Blue)
+            cell(49f, 42f, 8f, Color(0xFF38BDF8), Color(0xFFBAE6FD), 0.92f)
+            cell(57f, 42f, 8f, Color(0xFF38BDF8), Color(0xFFBAE6FD), 0.92f)
+            cell(49f, 50f, 8f, Color(0xFF38BDF8), Color(0xFFBAE6FD), 0.92f)
+            cell(57f, 50f, 8f, Color(0xFF38BDF8), Color(0xFFBAE6FD), 0.92f)
+
+            // Mountains
+            val mtn = Path().apply {
+                moveTo(0f, 84f * s)
+                lineTo(34f * s, 55f * s)
+                lineTo(56f * s, 72f * s)
+                lineTo(78f * s, 50f * s)
+                lineTo(108f * s, 78f * s)
+                lineTo(108f * s, 108f * s)
+                lineTo(0f, 108f * s)
+                close()
+            }
+            drawPath(mtn, color = Color(0xFF090D1C))
+
+            val baseCols = listOf(
+                14f to Color(0xFF2DD4BF), 22f to Color(0xFF2DD4BF),
+                30f to Color(0xFF38BDF8), 38f to Color(0xFF38BDF8),
+                58f to Color(0xFFA855F7), 66f to Color(0xFFA855F7),
+                74f to Color(0xFF5EEAD4), 82f to Color(0xFF5EEAD4)
+            )
+            baseCols.forEach { (bx, col) ->
+                drawRoundRect(
+                    color = col.copy(alpha = 0.90f),
+                    topLeft = Offset(bx * s, 92f * s),
+                    size = Size(8f * s, 8f * s),
+                    cornerRadius = CornerRadius(1.5f * s, 1.5f * s)
+                )
+            }
+        }
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.16f),
+            topLeft = Offset(0.75f * s, 0.75f * s),
+            size = Size(106.5f * s, 106.5f * s),
+            cornerRadius = CornerRadius(23.25f * s, 23.25f * s),
+            style = Stroke(width = 1.5f * s)
+        )
+    }
+}
 
 @Composable
 private fun HudStat(label: String, value: String, theme: GameTheme) {

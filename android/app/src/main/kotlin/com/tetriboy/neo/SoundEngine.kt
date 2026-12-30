@@ -160,6 +160,7 @@ class SoundEngine(private val context: Context) {
 
     @Volatile var sfxEnabled = true
     @Volatile var bgmMode = BgmMode.CHIPTUNE1
+    @Volatile var titleMusic = false
     @Volatile var bgmPlaying = false
         set(value) {
             field = value
@@ -285,7 +286,27 @@ class SoundEngine(private val context: Context) {
                         bgmTimer = 0.0
                         bgmTrackElapsed = 0.0
                     }
-                    if (false && (bgmMode == BgmMode.CHIPTUNE1 || bgmMode == BgmMode.CHIPTUNE2 ||
+                    if (titleMusic && !bgmPlaying && bgmMode != BgmMode.OFF) {
+                        if (bgmStep >= BGM_SEQ_1.size) bgmStep = 0
+                        val note = BGM_SEQ_1[bgmStep]
+                        val dur = note.beats / TEMPO_1
+                        bgmTimer += dt
+                        if (bgmTimer >= dur) {
+                            bgmTimer -= dur
+                            bgmStep = (bgmStep + 1) % BGM_SEQ_1.size
+                        }
+                        val env = (1.0 - (bgmTimer / dur) * 0.65).coerceAtLeast(0.0)
+                        if (note.mel > 0.0) {
+                            melPhase += note.mel * dt
+                            if (melPhase >= 1.0) melPhase -= 1.0
+                            s += (if (melPhase < 0.25) 1.0 else -1.0) * 0.045 * env
+                        }
+                        if (note.bass > 0.0) {
+                            bassPhase += note.bass * dt
+                            if (bassPhase >= 1.0) bassPhase -= 1.0
+                            s += (4.0 * abs(bassPhase - 0.5) - 1.0) * 0.055
+                        }
+                    } else if (false && (bgmMode == BgmMode.CHIPTUNE1 || bgmMode == BgmMode.CHIPTUNE2 ||
                             bgmMode == BgmMode.CHIPTUNE3 || bgmMode == BgmMode.CHIPTUNE_MIX) && bgmPlaying) {
                         val track = if (bgmMode == BgmMode.CHIPTUNE_MIX) activeMixTrack else bgmMode.ordinal
                         val seq = when (track) {

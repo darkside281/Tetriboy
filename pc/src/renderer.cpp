@@ -235,7 +235,9 @@ void Renderer::update_and_draw_bg_pieces(double lcd_x, double lcd_y, double lcd_
 
 void Renderer::render(const Game& game, const OptionsView& opts, const LanView& lan,
                       int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
-                      bool solo_menu_open, int solo_menu_cursor, int pad_type, double time_sec) {
+                      bool solo_menu_open, int solo_menu_cursor,
+                      bool about_open, int about_cursor, int pad_type,
+                      bool local_2p, const Game* game2, double time_sec) {
     const Theme& t = THEMES[opts.theme_idx % THEMES.size()];
 
     // 1. Outer window background
@@ -343,77 +345,59 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
 
     bool show_game_ui = (game.state() != GameState::Title);
 
-    if (!show_game_ui) {
-        update_and_draw_bg_pieces(lcd_x, lcd_y, lcd_w, lcd_h, cell, t, time_sec);
-    } else {
-        // Playfield recessed frame
-        rounded_rect(board_x - 4, board_y - 4, board_w + 8, board_h + 8, 6);
+    auto draw_single_board = [&](const Game& g, double bx0, double by0, double c) {
+        double bw0 = c * Game::COLS;
+        double bh0 = c * 20.0;
+        rounded_rect(bx0 - 4, by0 - 4, bw0 + 8, bh0 + 8, 6);
         set_color(t.lcd_glow);
         cairo_fill(cr_);
 
-        rounded_rect(board_x, board_y, board_w, board_h, 4);
+        rounded_rect(bx0, by0, bw0, bh0, 4);
         set_color(t.lcd_bg_inner, 0.55);
         cairo_fill_preserve(cr_);
         set_color(t.text_primary, 0.45);
         cairo_set_line_width(cr_, 2.0);
         cairo_stroke(cr_);
 
-        // Subtle LCD dot-matrix grid
         set_color(t.lcd_grid);
         cairo_set_line_width(cr_, 1.0);
-        for (int c = 1; c < Game::COLS; ++c) {
-            double gx = board_x + c * cell;
-            cairo_move_to(cr_, gx, board_y);
-            cairo_line_to(cr_, gx, board_y + board_h);
+        for (int col = 1; col < Game::COLS; ++col) {
+            double gx = bx0 + col * c;
+            cairo_move_to(cr_, gx, by0);
+            cairo_line_to(cr_, gx, by0 + bh0);
         }
-        for (int r = 1; r < 20; ++r) {
-            double gy = board_y + r * cell;
-            cairo_move_to(cr_, board_x, gy);
-            cairo_line_to(cr_, board_x + board_w, gy);
+        for (int row = 1; row < 20; ++row) {
+            double gy = by0 + row * c;
+            cairo_move_to(cr_, bx0, gy);
+            cairo_line_to(cr_, bx0 + bw0, gy);
         }
         cairo_stroke(cr_);
 
-        // Draw locked board cells
-        const auto& board = game.board();
-        const auto& clearing = game.clearing_rows();
-        double cprog = game.clear_progress();
-
+        const auto& b = g.board();
+        const auto& clr = g.clearing_rows();
+        double cp = g.clear_progress();
         for (int r = Game::VISIBLE_START; r < Game::ROWS; ++r) {
-            bool is_clearing = std::find(clearing.begin(), clearing.end(), r) != clearing.end();
-            double row_alpha = 1.0;
-            float row_flash = 0.0f;
-            if (is_clearing) {
-                row_flash = static_cast<float>(std::sin(cprog * M_PI));
-                row_alpha = 1.0 - cprog * 0.85;
-            }
-            for (int c = 0; c < Game::COLS; ++c) {
-                if (board[r][c].type >= 0) {
-                    if (game.solo_mode() == SoloMode::Invisible && !is_clearing &&
-                        board[r][c].flash <= 0.01f) {
-                        continue;
-                    }
-                    double bx = board_x + c * cell;
-                    double by = board_y + (r - Game::VISIBLE_START) * cell;
-                    draw_block(bx, by, cell, board[r][c].type, t,
-                               std::max(board[r][c].flash, row_flash), row_alpha);
+            bool is_cl = std::find(clr.begin(), clr.end(), r) != clr.end();
+            double ra = is_cl ? (1.0 - cp * 0.85) : 1.0;
+            float rf = is_cl ? static_cast<float>(std::sin(cp * M_PI)) : 0.0f;
+            for (int col = 0; col < Game::COLS; ++col) {
+                if (b[r][col].type >= 0) {
+                    if (g.solo_mode() == SoloMode::Invisible && !is_cl && b[r][col].flash <= 0.01f) continue;
+                    draw_block(bx0 + col * c, by0 + (r - Game::VISIBLE_START) * c, c, b[r][col].type, t,
+                               std::max(b[r][col].flash, rf), ra);
                 }
             }
         }
 
-        // Draw Ghost & Active Piece
-        if (game.state() == GameState::Playing || game.state() == GameState::Paused) {
-            const auto& act = game.active();
+        if (g.state() == GameState::Playing || g.state() == GameState::Paused) {
+            const auto& act = g.active();
             if (act.type != PieceType::None) {
                 if (opts.show_ghost) {
-                    int gy = game.ghost_y();
+                    int gy = g.ghost_y();
                     for (auto [dx, dy] : Game::piece_cells(act.type, act.rot)) {
                         int r = gy + dy;
                         if (r >= Game::VISIBLE_START) {
-                            draw_ghost_block(
-                                board_x + (act.x + dx) * cell,
-                                board_y + (r - Game::VISIBLE_START) * cell,
-                                cell, t
-                            );
+                            draw_ghost_block(bx0 + (act.x + dx) * c, by0 + (r - Game::VISIBLE_START) * c, c, t);
                         }
                     }
                 }
@@ -421,52 +405,85 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                 for (auto [dx, dy] : Game::piece_cells(act.type, act.rot)) {
                     int r = act.y + dy;
                     if (r >= Game::VISIBLE_START) {
-                        draw_block(
-                            board_x + (act.x + dx) * cell,
-                            board_y + (r - Game::VISIBLE_START) * cell,
-                            cell, cidx, t
-                        );
+                        draw_block(bx0 + (act.x + dx) * c, by0 + (r - Game::VISIBLE_START) * c, c, cidx, t);
                     }
                 }
             }
         }
 
-        // Incoming garbage warning meter along left border of playfield
-        if (game.pending_garbage() > 0) {
-            int g = std::min(20, game.pending_garbage());
-            double bar_w = std::max(4.0, cell * 0.28);
-            double bar_h = g * cell;
-            double bar_x = board_x - bar_w - 6.0;
-            double bar_y = board_y + board_h - bar_h;
+        if (g.pending_garbage() > 0) {
+            int pg = std::min(20, g.pending_garbage());
+            double bar_w = std::max(4.0, c * 0.26);
+            double bar_h = pg * c;
+            double bar_x = bx0 - bar_w - 5.0;
+            double bar_y = by0 + bh0 - bar_h;
             double pulse = 0.65 + 0.35 * std::sin(time_sec * 10.0);
             rounded_rect(bar_x, bar_y, bar_w, bar_h, 3.0);
             cairo_set_source_rgba(cr_, 1.0, 0.15, 0.38, 0.90 * pulse);
             cairo_fill(cr_);
         }
 
-        // Particles
-        for (const auto& p : game.particles()) {
+        for (const auto& p : g.particles()) {
             double alpha = std::max(0.0, p.life / p.max_life);
-            double px = board_x + p.x * cell;
-            double py = board_y + (p.y - Game::VISIBLE_START) * cell;
-            double ps = p.size * cell * (0.5 + 0.5 * alpha);
-            if (p.color_idx >= 0 && p.color_idx < 7) {
-                set_color(t.piece_hi[p.color_idx], alpha);
-            } else {
-                set_color(t.text_highlight, alpha);
-            }
+            double px = bx0 + p.x * c;
+            double py = by0 + (p.y - Game::VISIBLE_START) * c;
+            double ps = p.size * c * (0.5 + 0.5 * alpha);
+            set_color((p.color_idx >= 0 && p.color_idx < 7) ? t.piece_hi[p.color_idx] : t.text_highlight, alpha);
             rounded_rect(px - ps * 0.5, py - ps * 0.5, ps, ps, ps * 0.25);
             cairo_fill(cr_);
         }
 
-        // Floating score popups
-        for (const auto& pop : game.popups()) {
+        for (const auto& pop : g.popups()) {
             double alpha = std::min(1.0, (pop.life / pop.max_life) * 1.6);
-            double px = board_x + pop.x * cell;
-            double py = board_y + (pop.y - Game::VISIBLE_START) * cell;
-            draw_text(pop.text.c_str(), px, py, cell * (pop.highlight ? 0.62 : 0.48),
+            draw_text(pop.text.c_str(), bx0 + pop.x * c, by0 + (pop.y - Game::VISIBLE_START) * c,
+                      c * (pop.highlight ? 0.60 : 0.46),
                       pop.highlight ? t.text_highlight : t.text_primary, true, 1, alpha);
         }
+    };
+
+    if (!show_game_ui) {
+        update_and_draw_bg_pieces(lcd_x, lcd_y, lcd_w, lcd_h, cell, t, time_sec);
+    } else if (local_2p && game2 != nullptr) {
+        double c2 = std::floor(std::min((lcd_h * 0.94) / 20.0, (lcd_w * 0.26) / 10.0));
+        double bw2 = c2 * Game::COLS;
+        double bh2 = c2 * 20.0;
+        double by2 = lcd_y + (lcd_h - bh2) * 0.5;
+        double p1_bx = lcd_x + lcd_w * 0.5 - c2 * 1.2 - bw2 + game.shake_offset_x() * c2;
+        double p2_bx = lcd_x + lcd_w * 0.5 + c2 * 1.2 + game2->shake_offset_x() * c2;
+
+        draw_single_board(game, p1_bx, by2 + game.shake_offset_y() * c2, c2);
+        draw_single_board(*game2, p2_bx, by2 + game2->shake_offset_y() * c2, c2);
+
+        auto draw_2p_side = [&](const Game& g, const char* title, double sx, double sw) {
+            rounded_rect(sx, by2, sw, bh2, 6);
+            set_color(t.lcd_bg_inner, 0.45);
+            cairo_fill_preserve(cr_);
+            set_color(t.text_primary, 0.30);
+            cairo_set_line_width(cr_, 1.5);
+            cairo_stroke(cr_);
+
+            draw_text(title, sx + sw * 0.5, by2 + c2 * 0.4, c2 * 0.52, t.text_highlight, true, 1);
+            draw_text("HOLD", sx + sw * 0.5, by2 + c2 * 1.4, c2 * 0.38, t.text_secondary, true, 1);
+            draw_mini_piece(g.hold_type(), sx + sw * 0.5, by2 + c2 * 3.0, c2 * 0.65, t, g.can_hold() ? 1.0 : 0.35);
+            draw_text("NEXT", sx + sw * 0.5, by2 + c2 * 4.8, c2 * 0.38, t.text_secondary, true, 1);
+            auto nx = g.next_pieces();
+            draw_mini_piece(nx[0], sx + sw * 0.5, by2 + c2 * 6.5, c2 * 0.68, t, 1.0);
+            draw_mini_piece(nx[1], sx + sw * 0.5, by2 + c2 * 8.9, c2 * 0.54, t, 0.80);
+
+            char sb[32], lb[32];
+            std::snprintf(sb, sizeof(sb), "%d", g.score());
+            std::snprintf(lb, sizeof(lb), "%d", g.lines());
+            draw_text("SCORE", sx + sw * 0.5, by2 + c2 * 12.2, c2 * 0.38, t.text_secondary, true, 1);
+            draw_text(sb, sx + sw * 0.5, by2 + c2 * 12.9, c2 * 0.62, t.text_primary, true, 1);
+            draw_text("LINES", sx + sw * 0.5, by2 + c2 * 15.0, c2 * 0.38, t.text_secondary, true, 1);
+            draw_text(lb, sx + sw * 0.5, by2 + c2 * 15.7, c2 * 0.62, t.text_primary, true, 1);
+        };
+
+        double side2_w = std::max(c2 * 4.5, (p1_bx - lcd_x) - c2 * 1.0);
+        draw_2p_side(game, "PLAYER 1", p1_bx - c2 * 0.5 - side2_w, side2_w);
+        draw_2p_side(*game2, "PLAYER 2", p2_bx + bw2 + c2 * 0.5, side2_w);
+    } else {
+        draw_single_board(game, board_x, board_y, cell);
 
         // ---------------- LEFT HUD PANEL ----------------
         double hud_gap = cell * 0.50;
@@ -761,12 +778,12 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         draw_text(lan_close, mid_x, top_y + cell * 12.0,
                   cell * 0.31, t.text_secondary, false, 1);
     } else if (opts.open) {
-        auto [mid_x, top_y] = draw_overlay_card(cell * 15.6);
+        auto [mid_x, top_y] = draw_overlay_card(cell * 17.6);
         double cw = board_w * 0.88;
         double left_edge = mid_x - cw * 0.5 + cell * 0.55;
         double right_edge = mid_x + cw * 0.5 - cell * 0.55;
 
-        draw_text("OPTIONS", mid_x, top_y + cell * 0.65, cell * 0.92, t.text_primary, true, 1);
+        draw_text("OPTIONS", mid_x, top_y + cell * 0.55, cell * 0.85, t.text_primary, true, 1);
 
         struct Row {
             const char* label;
@@ -776,22 +793,25 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         std::snprintf(lvl_buf, sizeof(lvl_buf), "%d", opts.start_level);
         const char* bgm_names[] = {"CHIPTUNE 1", "CHIPTUNE 2", "CHIPTUNE 3", "CHIPTUNE MIX", "PIANO", "OFF"};
         const char* bgm_str = bgm_names[std::clamp(opts.bgm_mode, 0, 5)];
-        std::array<Row, 9> rows = {{
+        std::array<Row, 12> rows = {{
             {"THEME",       t.name},
             {"GHOST PIECE", opts.show_ghost ? "ON" : "OFF"},
             {"SOUND (SFX)", opts.sfx_enabled ? "ON" : "OFF"},
             {"MUSIC (BGM)", bgm_str},
             {"START LEVEL", lvl_buf},
             {"SCREEN SHAKE",opts.shake_enabled ? "ON" : "OFF"},
+            {"RUMBLE",      opts.rumble_enabled ? "ON" : "OFF"},
+            {"SWAP ROTATE", opts.swap_rotate ? "ON" : "OFF"},
+            {"UP BUTTON",   opts.up_hard_drop ? "HARD DROP" : "ROTATE CW"},
             {"FULLSCREEN",  opts.fullscreen ? "ON" : "OFF"},
             {"SCREEN FIT",  opts.wide_screen ? "WIDE FILL" : "CLASSIC"},
             {"BACK",        ""}
         }};
 
-        double ry = top_y + cell * 2.25;
-        double row_h = cell * 1.20;
+        double ry = top_y + cell * 1.95;
+        double row_h = cell * 1.12;
         for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-            RectD row_rect{left_edge - cell * 0.25, ry - cell * 0.14,
+            RectD row_rect{left_edge - cell * 0.25, ry - cell * 0.12,
                            cw - cell * 0.60, row_h * 0.86};
             menu_rows_.push_back(row_rect);
             bool sel = (opts.cursor == i);
@@ -804,17 +824,17 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                 cairo_stroke(cr_);
             }
 
-            if (i == 8) {
+            if (i == 11) {
                 std::string back_lbl = sel ? "▶ DONE / BACK ◀" : "DONE / BACK";
-                draw_text(back_lbl.c_str(), mid_x, ry + cell * 0.08, cell * 0.46,
+                draw_text(back_lbl.c_str(), mid_x, ry + cell * 0.06, cell * 0.44,
                           sel ? t.text_highlight : t.text_secondary, true, 1);
             } else {
                 std::string lbl = (sel ? "▶ " : "  ") + std::string(rows[i].label);
-                draw_text(lbl.c_str(), left_edge, ry + cell * 0.10, cell * 0.40,
+                draw_text(lbl.c_str(), left_edge, ry + cell * 0.08, cell * 0.37,
                           sel ? t.text_primary : t.text_secondary, sel, 0);
 
                 std::string val_str = sel ? ("< " + rows[i].val + " >") : rows[i].val;
-                draw_text(val_str.c_str(), right_edge, ry + cell * 0.10, cell * 0.40,
+                draw_text(val_str.c_str(), right_edge, ry + cell * 0.08, cell * 0.37,
                           sel ? t.text_highlight : t.text_primary, true, 2);
             }
             ry += row_h;
@@ -826,10 +846,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         const char* opt_close = (pad_type != 0)
             ? ((pad_type == 2) ? "[○] TO CLOSE" : "[B] TO CLOSE")
             : "ESC OR [O] TO CLOSE";
-        draw_text(opt_nav, mid_x, top_y + cell * 13.95,
-                  cell * 0.33, t.text_secondary, true, 1);
-        draw_text(opt_close, mid_x, top_y + cell * 14.55,
-                  cell * 0.31, t.text_secondary, false, 1);
+        draw_text(opt_nav, mid_x, top_y + cell * 15.85,
+                  cell * 0.32, t.text_secondary, true, 1);
+        draw_text(opt_close, mid_x, top_y + cell * 16.45,
+                  cell * 0.30, t.text_secondary, false, 1);
     } else if (solo_menu_open) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 13.8);
         double cw = board_w * 0.88;
@@ -891,18 +911,59 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
                       sel ? t.text_highlight : t.text_primary, true, 1);
             by += bh;
         }
-    } else if (game.state() == GameState::Title) {
-        auto [mid_x, top_y] = draw_overlay_card(cell * 13.0);
+    } else if (about_open) {
+        auto [mid_x, top_y] = draw_overlay_card(cell * 15.2);
         double cw = board_w * 0.88;
-        draw_text("TETRIBOY", mid_x, top_y + cell * 0.70, cell * 1.20, t.text_primary, true, 1);
-        draw_text("MODERN RETRO EDITION", mid_x, top_y + cell * 2.15, cell * 0.38, t.text_secondary, true, 1);
 
-        const char* items[] = {"START SOLO", "VS CPU", "LAN CO-OP / VS", "OPTIONS", "QUIT GAME"};
-        double by = top_y + cell * 3.35;
+        draw_app_logo(mid_x, top_y + cell * 2.30, cell * 3.20);
+        draw_text("TETRIBOY NEO", mid_x, top_y + cell * 4.25, cell * 0.88, t.text_primary, true, 1);
+        draw_text("VERSION 1.0.1  •  MODERN RETRO", mid_x, top_y + cell * 5.30, cell * 0.34, t.text_highlight, true, 1);
+
+        draw_text("FALLING-BLOCK PUZZLE WITH", mid_x, top_y + cell * 6.35, cell * 0.32, t.text_secondary, false, 1);
+        draw_text("LAN CROSSPLAY, VS CPU & 2P LOCAL", mid_x, top_y + cell * 6.90, cell * 0.32, t.text_secondary, false, 1);
+        draw_text("LINUX  •  WINDOWS  •  ANDROID", mid_x, top_y + cell * 7.45, cell * 0.32, t.text_secondary, true, 1);
+
+        draw_text("UPDATES & SOURCE CODE:", mid_x, top_y + cell * 8.45, cell * 0.31, t.text_secondary, false, 1);
+        draw_text("github.com/darkside281/Tetriboy", mid_x, top_y + cell * 9.00, cell * 0.36, t.text_highlight, true, 1);
+
+        const char* items[] = {"OPEN GITHUB PAGE", "BACK"};
+        double by = top_y + cell * 10.25;
         double bh = cell * 1.32;
         double bw = cw - cell * 1.10;
         double bx = mid_x - bw * 0.5;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 2; ++i) {
+            RectD r{bx, by, bw, bh * 0.84};
+            menu_rows_.push_back(r);
+            bool sel = (about_cursor == i);
+            rounded_rect(r.x, r.y, r.w, r.h, 6);
+            set_color(t.text_primary, sel ? 0.20 : 0.07);
+            cairo_fill_preserve(cr_);
+            set_color(sel ? t.text_highlight : t.text_primary, sel ? 0.85 : 0.35);
+            cairo_set_line_width(cr_, sel ? 1.8 : 1.0);
+            cairo_stroke(cr_);
+
+            std::string lbl = sel ? ("▶ " + std::string(items[i]) + " ◀") : items[i];
+            draw_text(lbl.c_str(), mid_x, by + cell * 0.20, cell * 0.42,
+                      sel ? t.text_highlight : t.text_primary, true, 1);
+            by += bh;
+        }
+
+        const char* ab_close = (pad_type != 0)
+            ? ((pad_type == 2) ? "[○] TO CLOSE" : "[B] TO CLOSE")
+            : "ESC TO CLOSE";
+        draw_text(ab_close, mid_x, top_y + cell * 13.75, cell * 0.30, t.text_secondary, false, 1);
+    } else if (game.state() == GameState::Title) {
+        auto [mid_x, top_y] = draw_overlay_card(cell * 15.0);
+        double cw = board_w * 0.88;
+        draw_text("TETRIBOY", mid_x, top_y + cell * 0.58, cell * 1.14, t.text_primary, true, 1);
+        draw_text("MODERN RETRO EDITION  •  v1.0.1", mid_x, top_y + cell * 1.92, cell * 0.34, t.text_secondary, true, 1);
+
+        const char* items[] = {"START SOLO", "2P LOCAL", "VS CPU", "LAN CO-OP / VS", "OPTIONS", "ABOUT", "QUIT GAME"};
+        double by = top_y + cell * 2.85;
+        double bh = cell * 1.18;
+        double bw = cw - cell * 1.10;
+        double bx = mid_x - bw * 0.5;
+        for (int i = 0; i < 7; ++i) {
             RectD r{bx, by, bw, bh * 0.84};
             menu_rows_.push_back(r);
             bool sel = (main_cursor == i);
@@ -914,17 +975,17 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             cairo_stroke(cr_);
 
             std::string lbl = sel ? ("▶ " + std::string(items[i]) + " ◀") : items[i];
-            draw_text(lbl.c_str(), mid_x, by + cell * 0.18, cell * 0.43,
+            draw_text(lbl.c_str(), mid_x, by + cell * 0.14, cell * 0.40,
                       sel ? t.text_highlight : t.text_primary, true, 1);
             by += bh;
         }
 
         std::string theme_hint = std::string("[T] THEME: ") + t.name;
-        draw_text(theme_hint.c_str(), mid_x, top_y + cell * 10.95, cell * 0.34, t.text_secondary, true, 1);
+        draw_text(theme_hint.c_str(), mid_x, top_y + cell * 12.15, cell * 0.33, t.text_secondary, true, 1);
         const char* start_prompt = (pad_type == 2)
             ? "PRESS [✕] OR ENTER"
             : ((pad_type == 1) ? "PRESS [A] OR ENTER" : "CLICK OR PRESS ENTER");
-        draw_text(start_prompt, mid_x, top_y + cell * 11.65, cell * 0.31, t.text_secondary, false, 1);
+        draw_text(start_prompt, mid_x, top_y + cell * 12.85, cell * 0.30, t.text_secondary, false, 1);
     } else if (game.state() == GameState::Paused) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 10.4);
         double cw = board_w * 0.88;
@@ -957,7 +1018,9 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         auto [mid_x, top_y] = draw_overlay_card(cell * 10.4);
         double cw = board_w * 0.88;
         const char* go_title = "GAME OVER";
-        if (lan.status == NetStatus::Connected) {
+        if (local_2p && game2 != nullptr) {
+            go_title = (game2->state() == GameState::GameOver) ? "PLAYER 1 WINS!" : "PLAYER 2 WINS!";
+        } else if (lan.status == NetStatus::Connected) {
             go_title = lan.opponent.game_over ? "YOU WIN!" : "OPPONENT WINS!";
         } else if (lan.vs_cpu) {
             go_title = lan.opponent.game_over ? "YOU WIN!" : "CPU WINS!";
@@ -1045,4 +1108,127 @@ bool Renderer::hit_test_menu(double mx, double my, int& out_row, int& out_side) 
         }
     }
     return true;
+}
+
+void Renderer::draw_app_logo(double cx, double cy, double size) {
+    cairo_save(cr_);
+    cairo_translate(cr_, cx - size * 0.5, cy - size * 0.5);
+    double s = size / 108.0;
+    cairo_scale(cr_, s, s);
+
+    // Clip to rounded 108x108 icon
+    rounded_rect(0, 0, 108, 108, 24);
+    cairo_clip(cr_);
+
+    // Sky linear gradient
+    cairo_pattern_t* sky = cairo_pattern_create_linear(0, 0, 108, 108);
+    cairo_pattern_add_color_stop_rgb(sky, 0.0, 0x1E / 255.0, 0x1B / 255.0, 0x4B / 255.0);
+    cairo_pattern_add_color_stop_rgb(sky, 0.52, 0x0F / 255.0, 0x17 / 255.0, 0x2A / 255.0);
+    cairo_pattern_add_color_stop_rgb(sky, 1.0, 0x04 / 255.0, 0x2F / 255.0, 0x2E / 255.0);
+    cairo_set_source(cr_, sky);
+    cairo_rectangle(cr_, 0, 0, 108, 108);
+    cairo_fill(cr_);
+    cairo_pattern_destroy(sky);
+
+    // Aurora glow
+    cairo_pattern_t* glow = cairo_pattern_create_radial(54, 48, 0, 54, 48, 44);
+    cairo_pattern_add_color_stop_rgba(glow, 0.0, 0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.28);
+    cairo_pattern_add_color_stop_rgba(glow, 0.6, 0x2D / 255.0, 0xD4 / 255.0, 0xBF / 255.0, 0.12);
+    cairo_pattern_add_color_stop_rgba(glow, 1.0, 0x0F / 255.0, 0x17 / 255.0, 0x2A / 255.0, 0.0);
+    cairo_set_source(cr_, glow);
+    cairo_arc(cr_, 54, 48, 44, 0, 2 * M_PI);
+    cairo_fill(cr_);
+    cairo_pattern_destroy(glow);
+
+    // Aurora ribbons
+    cairo_set_line_cap(cr_, CAIRO_LINE_CAP_ROUND);
+    cairo_pattern_t* rib = cairo_pattern_create_linear(14, 66, 94, 35);
+    cairo_pattern_add_color_stop_rgba(rib, 0.0, 0x2D / 255.0, 0xD4 / 255.0, 0xBF / 255.0, 0.55);
+    cairo_pattern_add_color_stop_rgba(rib, 0.5, 0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.55);
+    cairo_pattern_add_color_stop_rgba(rib, 1.0, 0xA8 / 255.0, 0x55 / 255.0, 0xF7 / 255.0, 0.55);
+    cairo_set_source(cr_, rib);
+    cairo_set_line_width(cr_, 3.2);
+    cairo_move_to(cr_, 18, 72);
+    cairo_curve_to(cr_, 34, 49, 49, 45, 62, 56);
+    cairo_curve_to(cr_, 75, 67, 82, 53, 92, 46);
+    cairo_stroke(cr_);
+    cairo_pattern_destroy(rib);
+
+    cairo_pattern_t* rib2 = cairo_pattern_create_linear(14, 66, 94, 35);
+    cairo_pattern_add_color_stop_rgba(rib2, 0.0, 0x2D / 255.0, 0xD4 / 255.0, 0xBF / 255.0, 0.95);
+    cairo_pattern_add_color_stop_rgba(rib2, 0.5, 0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.95);
+    cairo_pattern_add_color_stop_rgba(rib2, 1.0, 0xA8 / 255.0, 0x55 / 255.0, 0xF7 / 255.0, 0.95);
+    cairo_set_source(cr_, rib2);
+    cairo_set_line_width(cr_, 6.8);
+    cairo_move_to(cr_, 14, 66);
+    cairo_curve_to(cr_, 30, 38, 45, 32, 58, 46);
+    cairo_curve_to(cr_, 71, 60, 82, 43, 94, 35);
+    cairo_stroke(cr_);
+    cairo_pattern_destroy(rib2);
+
+    auto draw_logo_cell = [&](double x, double y, double sz, double r, double g, double b,
+                              double sr, double sg, double sb, double a = 1.0) {
+        rounded_rect(x, y, sz, sz, 2.0);
+        cairo_set_source_rgba(cr_, r, g, b, a);
+        cairo_fill_preserve(cr_);
+        cairo_set_source_rgba(cr_, sr, sg, sb, a);
+        cairo_set_line_width(cr_, 0.9);
+        cairo_stroke(cr_);
+    };
+
+    // T-tetromino (Teal)
+    draw_logo_cell(26, 18, 9, 0x2D/255.0, 0xD4/255.0, 0xBF/255.0, 0x5E/255.0, 0xEA/255.0, 0xD4/255.0);
+    draw_logo_cell(17, 27, 9, 0x2D/255.0, 0xD4/255.0, 0xBF/255.0, 0x5E/255.0, 0xEA/255.0, 0xD4/255.0);
+    draw_logo_cell(26, 27, 9, 0x2D/255.0, 0xD4/255.0, 0xBF/255.0, 0x5E/255.0, 0xEA/255.0, 0xD4/255.0);
+    draw_logo_cell(35, 27, 9, 0x2D/255.0, 0xD4/255.0, 0xBF/255.0, 0x5E/255.0, 0xEA/255.0, 0xD4/255.0);
+
+    // L-tetromino (Violet)
+    draw_logo_cell(74, 14, 8.5, 0xA8/255.0, 0x55/255.0, 0xF7/255.0, 0xE9/255.0, 0xD5/255.0, 0xFF/255.0);
+    draw_logo_cell(74, 22.5, 8.5, 0xA8/255.0, 0x55/255.0, 0xF7/255.0, 0xE9/255.0, 0xD5/255.0, 0xFF/255.0);
+    draw_logo_cell(74, 31, 8.5, 0xA8/255.0, 0x55/255.0, 0xF7/255.0, 0xE9/255.0, 0xD5/255.0, 0xFF/255.0);
+    draw_logo_cell(82.5, 31, 8.5, 0xA8/255.0, 0x55/255.0, 0xF7/255.0, 0xE9/255.0, 0xD5/255.0, 0xFF/255.0);
+
+    // O-tetromino (Sky Blue)
+    draw_logo_cell(49, 42, 8, 0x38/255.0, 0xBD/255.0, 0xF8/255.0, 0xBA/255.0, 0xE6/255.0, 0xFD/255.0, 0.92);
+    draw_logo_cell(57, 42, 8, 0x38/255.0, 0xBD/255.0, 0xF8/255.0, 0xBA/255.0, 0xE6/255.0, 0xFD/255.0, 0.92);
+    draw_logo_cell(49, 50, 8, 0x38/255.0, 0xBD/255.0, 0xF8/255.0, 0xBA/255.0, 0xE6/255.0, 0xFD/255.0, 0.92);
+    draw_logo_cell(57, 50, 8, 0x38/255.0, 0xBD/255.0, 0xF8/255.0, 0xBA/255.0, 0xE6/255.0, 0xFD/255.0, 0.92);
+
+    // Mountain silhouettes
+    cairo_set_source_rgb(cr_, 0x09/255.0, 0x0D/255.0, 0x1C/255.0);
+    cairo_move_to(cr_, 0, 84);
+    cairo_line_to(cr_, 34, 55);
+    cairo_line_to(cr_, 56, 72);
+    cairo_line_to(cr_, 78, 50);
+    cairo_line_to(cr_, 108, 78);
+    cairo_line_to(cr_, 108, 108);
+    cairo_line_to(cr_, 0, 108);
+    cairo_close_path(cr_);
+    cairo_fill(cr_);
+
+    cairo_set_source_rgba(cr_, 0x1E/255.0, 0x29/255.0, 0x3B/255.0, 0.72);
+    cairo_move_to(cr_, 34, 55); cairo_line_to(cr_, 46, 64); cairo_line_to(cr_, 28, 77); cairo_close_path(cr_); cairo_fill(cr_);
+    cairo_move_to(cr_, 78, 50); cairo_line_to(cr_, 89, 61); cairo_line_to(cr_, 71, 73); cairo_close_path(cr_); cairo_fill(cr_);
+
+    // Stacked base blocks
+    const double bx[8] = {14, 22, 30, 38, 58, 66, 74, 82};
+    const double br[8] = {0x2D/255.0, 0x2D/255.0, 0x38/255.0, 0x38/255.0, 0xA8/255.0, 0xA8/255.0, 0x5E/255.0, 0x5E/255.0};
+    const double bg[8] = {0xD4/255.0, 0xD4/255.0, 0xBD/255.0, 0xBD/255.0, 0x55/255.0, 0x55/255.0, 0xEA/255.0, 0xEA/255.0};
+    const double bb[8] = {0xBF/255.0, 0xBF/255.0, 0xF8/255.0, 0xF8/255.0, 0xF7/255.0, 0xF7/255.0, 0xD4/255.0, 0xD4/255.0};
+    for (int i = 0; i < 8; ++i) {
+        rounded_rect(bx[i], 92, 8, 8, 1.5);
+        cairo_set_source_rgba(cr_, br[i], bg[i], bb[i], 0.90);
+        cairo_fill(cr_);
+    }
+
+    // Outer subtle border
+    cairo_restore(cr_);
+    cairo_save(cr_);
+    cairo_translate(cr_, cx - size * 0.5, cy - size * 0.5);
+    cairo_scale(cr_, s, s);
+    rounded_rect(0.75, 0.75, 106.5, 106.5, 23.25);
+    cairo_set_source_rgba(cr_, 1.0, 1.0, 1.0, 0.16);
+    cairo_set_line_width(cr_, 1.5);
+    cairo_stroke(cr_);
+    cairo_restore(cr_);
 }

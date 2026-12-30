@@ -23,6 +23,7 @@ public:
     void set_sfx_enabled(bool en);
     void set_bgm_mode(BgmMode mode);
     void set_bgm_playing(bool playing);
+    void set_title_music(bool on_title);
 
     bool sfx_enabled() const { return sfx_enabled_; }
     BgmMode bgm_mode() const { return bgm_mode_; }
@@ -46,6 +47,7 @@ private:
     bool sfx_enabled_ = true;
     BgmMode bgm_mode_ = BgmMode::Chiptune1;
     bool bgm_playing_ = false;
+    bool title_music_ = false;
 
     std::array<std::vector<float>, 4> ogg_tracks_; // 0..2: Chiptune01..03, 3: piano
     size_t ogg_pos_ = 0;

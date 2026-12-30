@@ -9,6 +9,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 #include <algorithm>
+#include <array>
 #include <cstdio>
 
 int main(int argc, char* argv[]) {
@@ -20,12 +21,18 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    SDL_GameController* controller = nullptr;
-    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
-        if (SDL_IsGameController(i)) {
-            controller = SDL_GameControllerOpen(i);
-            if (controller) break;
+    std::array<SDL_GameController*, 2> controllers{nullptr, nullptr};
+    auto open_controller = [&](int device_idx) {
+        if (!SDL_IsGameController(device_idx)) return;
+        for (auto& c : controllers) {
+            if (!c) {
+                c = SDL_GameControllerOpen(device_idx);
+                return;
+            }
         }
+    };
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        open_controller(i);
     }
 
     int win_w = 960;
@@ -76,11 +83,15 @@ int main(int argc, char* argv[]) {
     int solo_menu_cursor = 0;
     SoloMode selected_solo_mode = SoloMode::Marathon;
     bool vs_cpu = false;
+    bool local_2p = false;
+    Game game2;
     int cpu_diff_idx = saved.cpu_diff_idx;
     OpponentState cpu_opp{};
     bool options_open = false;
     int options_cursor = 0;
-    constexpr int OPTIONS_COUNT = 9;
+    bool about_open = false;
+    int about_cursor = 0;
+    constexpr int OPTIONS_COUNT = 12;
 
     bool lan_open = false;
     int lan_cursor = 0;
@@ -91,6 +102,9 @@ int main(int argc, char* argv[]) {
     GameState prev_game_state = game.state();
     NetStatus prev_net_status = net.status();
 
+    bool rumble_enabled = saved.rumble_enabled;
+    bool swap_rotate = saved.swap_rotate;
+    bool up_hard_drop = saved.up_hard_drop;
     bool fullscreen = saved.fullscreen;
     bool wide_screen = saved.wide_screen;
     audio.set_sfx_enabled(saved.sfx_enabled);
@@ -106,7 +120,7 @@ int main(int argc, char* argv[]) {
     int stick_dir_x = 0;
     int stick_dir_y = 0;
 
-    // DAS / ARR input state
+    // DAS / ARR input state (P1)
     bool left_held = false;
     bool right_held = false;
     bool down_held = false;
@@ -114,6 +128,18 @@ int main(int argc, char* argv[]) {
     double das_timer = 0.0;
     double arr_timer = 0.0;
     double soft_timer = 0.0;
+
+    // DAS / ARR input state (P2 for local 2P)
+    bool p2_left_held = false;
+    bool p2_right_held = false;
+    bool p2_down_held = false;
+    int p2_horiz_dir = 0;
+    double p2_das_timer = 0.0;
+    double p2_arr_timer = 0.0;
+    double p2_soft_timer = 0.0;
+    int p2_stick_dir_x = 0;
+    int p2_stick_dir_y = 0;
+
     constexpr double DAS_DELAY = 0.145;
     constexpr double ARR_RATE = 0.032;
     constexpr double SOFT_RATE = 0.038;
@@ -130,11 +156,46 @@ int main(int argc, char* argv[]) {
             static_cast<int>(audio.bgm_mode()),
             game.start_level(),
             game.shake_enabled(),
+            rumble_enabled,
+            swap_rotate,
+            up_hard_drop,
             fullscreen,
             wide_screen,
             cpu_diff_idx,
             lan_ip
         });
+    };
+
+    auto trigger_rumble = [&](SDL_GameController* c, Uint16 lo, Uint16 hi, Uint32 ms) {
+        if (rumble_enabled && c) {
+            SDL_GameControllerRumble(c, lo, hi, ms);
+        }
+    };
+
+    auto controller_slot = [&](SDL_JoystickID jid) -> int {
+        for (int i = 0; i < 2; ++i) {
+            if (controllers[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controllers[i])) == jid) {
+                return i;
+            }
+        }
+        return -1;
+    };
+
+    auto target_for_controller = [&](int slot) -> int {
+        if (local_2p) {
+            if (controllers[1] != nullptr) return (slot == 1) ? 2 : 1;
+            return 2; // 1 controller -> P2, keyboard -> P1
+        }
+        return 1;
+    };
+
+    auto do_rotate_cw = [&](Game& g) {
+        if (swap_rotate) g.rotate_ccw();
+        else g.rotate_cw();
+    };
+    auto do_rotate_ccw = [&](Game& g) {
+        if (swap_rotate) g.rotate_cw();
+        else g.rotate_ccw();
     };
 
     while (running) {
@@ -152,12 +213,20 @@ int main(int argc, char* argv[]) {
             persist_settings();
         };
 
-        auto start_match = [&](bool with_cpu) {
+        auto start_match = [&](bool with_cpu, bool is_local_2p = false) {
             vs_cpu = with_cpu;
+            local_2p = is_local_2p;
             net.reset_opponent_state();
             cpu_opp = OpponentState{};
-            game.start_new_game(with_cpu ? SoloMode::Marathon : selected_solo_mode);
-            if (vs_cpu) {
+            game.start_new_game((with_cpu || is_local_2p) ? SoloMode::Marathon : selected_solo_mode);
+            if (local_2p) {
+                game2.set_start_level(game.start_level());
+                game2.set_shake_enabled(game.shake_enabled());
+                game2.start_new_game(SoloMode::Marathon);
+                p2_left_held = p2_right_held = p2_down_held = false;
+                p2_horiz_dir = 0;
+                p2_das_timer = p2_arr_timer = p2_soft_timer = 0.0;
+            } else if (vs_cpu) {
                 auto diff = static_cast<CpuDifficulty>(cpu_diff_idx);
                 cpu_game.set_start_level(game.start_level());
                 cpu_game.start_new_game();
@@ -193,12 +262,21 @@ int main(int argc, char* argv[]) {
                     game.set_shake_enabled(!game.shake_enabled());
                     break;
                 case 6:
-                    toggle_fullscreen();
+                    rumble_enabled = !rumble_enabled;
                     break;
                 case 7:
-                    wide_screen = !wide_screen;
+                    swap_rotate = !swap_rotate;
                     break;
                 case 8:
+                    up_hard_drop = !up_hard_drop;
+                    break;
+                case 9:
+                    toggle_fullscreen();
+                    break;
+                case 10:
+                    wide_screen = !wide_screen;
+                    break;
+                case 11:
                     options_open = false;
                     break;
                 default: break;
@@ -304,9 +382,27 @@ int main(int argc, char* argv[]) {
                 }
                 return true;
             }
+            if (about_open) {
+                if (back) {
+                    about_open = false;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (dy != 0) {
+                    about_cursor = (about_cursor + 1) % 2;
+                    audio.play_sfx(SfxEvent::Move);
+                } else if (confirm) {
+                    if (about_cursor == 0) {
+                        SDL_OpenURL("https://github.com/darkside281/Tetriboy");
+                        audio.play_sfx(SfxEvent::Rotate);
+                    } else {
+                        about_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    }
+                }
+                return true;
+            }
             if (game.state() == GameState::Title) {
                 if (dy != 0) {
-                    main_cursor = (main_cursor + (dy > 0 ? 1 : 4)) % 5;
+                    main_cursor = (main_cursor + (dy > 0 ? 1 : 6)) % 7;
                     audio.play_sfx(SfxEvent::Move);
                 } else if (confirm) {
                     if (main_cursor == 0) {
@@ -314,19 +410,26 @@ int main(int argc, char* argv[]) {
                         solo_menu_cursor = static_cast<int>(selected_solo_mode);
                         audio.play_sfx(SfxEvent::Move);
                     } else if (main_cursor == 1) {
+                        start_match(false, true);
+                        audio.play_sfx(SfxEvent::Rotate);
+                    } else if (main_cursor == 2) {
                         cpu_menu_open = true;
                         cpu_menu_cursor = cpu_diff_idx;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (main_cursor == 2) {
+                    } else if (main_cursor == 3) {
                         lan_open = true;
                         lan_cursor = 0;
                         lan_editing_ip = false;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (main_cursor == 3) {
+                    } else if (main_cursor == 4) {
                         options_open = true;
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (main_cursor == 4) {
+                    } else if (main_cursor == 5) {
+                        about_open = true;
+                        about_cursor = 0;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (main_cursor == 6) {
                         running = false;
                     }
                 }
@@ -348,10 +451,11 @@ int main(int argc, char* argv[]) {
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (main_cursor == 2) {
-                        start_match(vs_cpu);
+                        start_match(vs_cpu, local_2p);
                         audio.play_sfx(SfxEvent::Rotate);
                     } else if (main_cursor == 3) {
                         vs_cpu = false;
+                        local_2p = false;
                         if (net.status() == NetStatus::Connected) net.send_quit();
                         net.disconnect();
                         game.return_to_title();
@@ -370,10 +474,11 @@ int main(int argc, char* argv[]) {
                     audio.play_sfx(SfxEvent::Move);
                 } else if (confirm) {
                     if (main_cursor == 0) {
-                        start_match(vs_cpu);
+                        start_match(vs_cpu, local_2p);
                         audio.play_sfx(SfxEvent::Rotate);
                     } else if (main_cursor == 1) {
                         vs_cpu = false;
+                        local_2p = false;
                         if (net.status() == NetStatus::Connected) net.send_quit();
                         net.disconnect();
                         game.return_to_title();
@@ -394,25 +499,24 @@ int main(int argc, char* argv[]) {
             if (ev.type == SDL_QUIT) {
                 running = false;
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED) {
-                if (!controller && SDL_IsGameController(ev.cdevice.which)) {
-                    controller = SDL_GameControllerOpen(ev.cdevice.which);
-                }
+                open_controller(ev.cdevice.which);
             } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED) {
-                if (controller &&
-                    ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller))) {
-                    SDL_GameControllerClose(controller);
-                    controller = nullptr;
+                int slot = controller_slot(ev.cdevice.which);
+                if (slot >= 0) {
+                    SDL_GameControllerClose(controllers[slot]);
+                    controllers[slot] = nullptr;
                 }
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                 Uint8 btn = ev.cbutton.button;
-                if (options_open || lan_open || cpu_menu_open || solo_menu_open || game.state() != GameState::Playing) {
-                    if (game.state() == GameState::Paused && !options_open && !lan_open && !cpu_menu_open && !solo_menu_open) {
+                int slot = controller_slot(ev.cbutton.which);
+                if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
+                    if (game.state() == GameState::Paused && !options_open && !lan_open && !cpu_menu_open && !solo_menu_open && !about_open) {
                         if (btn == SDL_CONTROLLER_BUTTON_START) {
                             game.toggle_pause();
                             audio.play_sfx(SfxEvent::Move);
                             continue;
                         } else if (btn == SDL_CONTROLLER_BUTTON_X) {
-                            start_match(vs_cpu);
+                            start_match(vs_cpu, local_2p);
                             audio.play_sfx(SfxEvent::Rotate);
                             continue;
                         } else if (btn == SDL_CONTROLLER_BUTTON_BACK) {
@@ -432,25 +536,35 @@ int main(int argc, char* argv[]) {
                         handle_menu_nav(0, 0, false, true);
                     }
                 } else {
+                    int tgt = target_for_controller(slot);
+                    Game& g = (tgt == 2) ? game2 : game;
+                    bool& lh = (tgt == 2) ? p2_left_held : left_held;
+                    bool& rh = (tgt == 2) ? p2_right_held : right_held;
+                    bool& dh = (tgt == 2) ? p2_down_held : down_held;
+                    int& hd = (tgt == 2) ? p2_horiz_dir : horiz_dir;
+                    double& dt_r = (tgt == 2) ? p2_das_timer : das_timer;
+                    double& at_r = (tgt == 2) ? p2_arr_timer : arr_timer;
+                    double& st_r = (tgt == 2) ? p2_soft_timer : soft_timer;
+
                     if (btn == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
-                        left_held = true; horiz_dir = -1; das_timer = 0.0; arr_timer = 0.0;
-                        game.move_left();
+                        lh = true; hd = -1; dt_r = 0.0; at_r = 0.0;
+                        g.move_left();
                     } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
-                        right_held = true; horiz_dir = 1; das_timer = 0.0; arr_timer = 0.0;
-                        game.move_right();
+                        rh = true; hd = 1; dt_r = 0.0; at_r = 0.0;
+                        g.move_right();
                     } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
-                        down_held = true; soft_timer = 0.0;
-                        game.soft_drop();
+                        dh = true; st_r = 0.0;
+                        g.soft_drop();
                     } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) {
-                        game.hard_drop();
+                        g.hard_drop();
                     } else if (btn == SDL_CONTROLLER_BUTTON_A || btn == SDL_CONTROLLER_BUTTON_X) {
-                        game.rotate_cw();
+                        do_rotate_cw(g);
                     } else if (btn == SDL_CONTROLLER_BUTTON_B) {
-                        game.rotate_ccw();
+                        do_rotate_ccw(g);
                     } else if (btn == SDL_CONTROLLER_BUTTON_Y ||
                                btn == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ||
                                btn == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                        game.hold_piece();
+                        g.hold_piece();
                     } else if (btn == SDL_CONTROLLER_BUTTON_START) {
                         game.toggle_pause();
                     } else if (btn == SDL_CONTROLLER_BUTTON_BACK) {
@@ -461,39 +575,58 @@ int main(int argc, char* argv[]) {
                 }
             } else if (ev.type == SDL_CONTROLLERBUTTONUP) {
                 Uint8 btn = ev.cbutton.button;
+                int slot = controller_slot(ev.cbutton.which);
+                int tgt = target_for_controller(slot);
+                bool& lh = (tgt == 2) ? p2_left_held : left_held;
+                bool& rh = (tgt == 2) ? p2_right_held : right_held;
+                bool& dh = (tgt == 2) ? p2_down_held : down_held;
+                int& hd = (tgt == 2) ? p2_horiz_dir : horiz_dir;
+                double& dt_r = (tgt == 2) ? p2_das_timer : das_timer;
+
                 if (btn == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
-                    left_held = false; horiz_dir = right_held ? 1 : 0; das_timer = 0.0;
+                    lh = false; hd = rh ? 1 : 0; dt_r = 0.0;
                 } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
-                    right_held = false; horiz_dir = left_held ? -1 : 0; das_timer = 0.0;
+                    rh = false; hd = lh ? -1 : 0; dt_r = 0.0;
                 } else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) {
-                    down_held = false;
+                    dh = false;
                 }
             } else if (ev.type == SDL_CONTROLLERAXISMOTION) {
                 constexpr int DEADZONE = 12000;
+                int slot = controller_slot(ev.caxis.which);
+                int tgt = target_for_controller(slot);
+                Game& g = (tgt == 2) ? game2 : game;
+                int& sx = (tgt == 2) ? p2_stick_dir_x : stick_dir_x;
+                int& sy = (tgt == 2) ? p2_stick_dir_y : stick_dir_y;
+                int& hd = (tgt == 2) ? p2_horiz_dir : horiz_dir;
+                double& dt_r = (tgt == 2) ? p2_das_timer : das_timer;
+                double& at_r = (tgt == 2) ? p2_arr_timer : arr_timer;
+                bool& dh = (tgt == 2) ? p2_down_held : down_held;
+                double& st_r = (tgt == 2) ? p2_soft_timer : soft_timer;
+
                 if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
                     int nx = (ev.caxis.value < -DEADZONE) ? -1 : (ev.caxis.value > DEADZONE ? 1 : 0);
-                    if (nx != stick_dir_x) {
-                        stick_dir_x = nx;
-                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || game.state() != GameState::Playing) {
+                    if (nx != sx) {
+                        sx = nx;
+                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
                             if (nx != 0) handle_menu_nav(nx, 0, false, false);
                         } else {
-                            horiz_dir = nx;
-                            das_timer = 0.0;
-                            arr_timer = 0.0;
-                            if (nx < 0) game.move_left();
-                            else if (nx > 0) game.move_right();
+                            hd = nx;
+                            dt_r = 0.0;
+                            at_r = 0.0;
+                            if (nx < 0) g.move_left();
+                            else if (nx > 0) g.move_right();
                         }
                     }
                 } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
                     int ny = (ev.caxis.value < -DEADZONE) ? -1 : (ev.caxis.value > DEADZONE ? 1 : 0);
-                    if (ny != stick_dir_y) {
-                        stick_dir_y = ny;
-                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || game.state() != GameState::Playing) {
+                    if (ny != sy) {
+                        sy = ny;
+                        if (options_open || lan_open || cpu_menu_open || solo_menu_open || about_open || game.state() != GameState::Playing) {
                             if (ny != 0) handle_menu_nav(0, ny, false, false);
                         } else {
-                            down_held = (ny > 0);
-                            soft_timer = 0.0;
-                            if (ny > 0) game.soft_drop();
+                            dh = (ny > 0);
+                            st_r = 0.0;
+                            if (ny > 0) g.soft_drop();
                         }
                     }
                 }
@@ -511,6 +644,7 @@ int main(int argc, char* argv[]) {
                     else if (lan_open && !lan_editing_ip) lan_cursor = row;
                     else if (cpu_menu_open) cpu_menu_cursor = row;
                     else if (solo_menu_open) solo_menu_cursor = row;
+                    else if (about_open) about_cursor = row;
                     else if (game.state() == GameState::Title || game.state() == GameState::Paused ||
                              game.state() == GameState::GameOver) {
                         main_cursor = row;
@@ -599,6 +733,20 @@ int main(int argc, char* argv[]) {
                             audio.play_sfx(SfxEvent::Move);
                         }
                     }
+                } else if (about_open) {
+                    if (!inside) {
+                        about_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (row >= 0) {
+                        about_cursor = row;
+                        if (row == 0) {
+                            SDL_OpenURL("https://github.com/darkside281/Tetriboy");
+                            audio.play_sfx(SfxEvent::Rotate);
+                        } else {
+                            about_open = false;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
                 } else if (game.state() == GameState::Title && row >= 0) {
                     main_cursor = row;
                     if (row == 0) {
@@ -606,19 +754,26 @@ int main(int argc, char* argv[]) {
                         solo_menu_cursor = static_cast<int>(selected_solo_mode);
                         audio.play_sfx(SfxEvent::Move);
                     } else if (row == 1) {
+                        start_match(false, true);
+                        audio.play_sfx(SfxEvent::Rotate);
+                    } else if (row == 2) {
                         cpu_menu_open = true;
                         cpu_menu_cursor = cpu_diff_idx;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (row == 2) {
+                    } else if (row == 3) {
                         lan_open = true;
                         lan_cursor = 0;
                         lan_editing_ip = false;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (row == 3) {
+                    } else if (row == 4) {
                         options_open = true;
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
-                    } else if (row == 4) {
+                    } else if (row == 5) {
+                        about_open = true;
+                        about_cursor = 0;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (row == 6) {
                         running = false;
                     }
                 } else if (game.state() == GameState::Paused && row >= 0) {
@@ -631,10 +786,11 @@ int main(int argc, char* argv[]) {
                         options_cursor = 0;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (row == 2) {
-                        start_match(vs_cpu);
+                        start_match(vs_cpu, local_2p);
                         audio.play_sfx(SfxEvent::Rotate);
                     } else if (row == 3) {
                         vs_cpu = false;
+                        local_2p = false;
                         if (net.status() == NetStatus::Connected) net.send_quit();
                         net.disconnect();
                         game.return_to_title();
@@ -647,10 +803,11 @@ int main(int argc, char* argv[]) {
                 } else if (game.state() == GameState::GameOver && row >= 0) {
                     main_cursor = row;
                     if (row == 0) {
-                        start_match(vs_cpu);
+                        start_match(vs_cpu, local_2p);
                         audio.play_sfx(SfxEvent::Rotate);
                     } else if (row == 1) {
                         vs_cpu = false;
+                        local_2p = false;
                         if (net.status() == NetStatus::Connected) net.send_quit();
                         net.disconnect();
                         game.return_to_title();
@@ -840,12 +997,30 @@ int main(int argc, char* argv[]) {
                     }
                     continue;
                 }
+                if (about_open) {
+                    if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) {
+                        about_open = false;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_UP || key == SDLK_w || key == SDLK_DOWN || key == SDLK_s) {
+                        about_cursor = (about_cursor + 1) % 2;
+                        audio.play_sfx(SfxEvent::Move);
+                    } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
+                        if (about_cursor == 0) {
+                            SDL_OpenURL("https://github.com/darkside281/Tetriboy");
+                            audio.play_sfx(SfxEvent::Rotate);
+                        } else {
+                            about_open = false;
+                            audio.play_sfx(SfxEvent::Move);
+                        }
+                    }
+                    continue;
+                }
                 if (game.state() == GameState::Title) {
                     if (key == SDLK_UP || key == SDLK_w) {
-                        main_cursor = (main_cursor + 4) % 5;
+                        main_cursor = (main_cursor + 6) % 7;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (key == SDLK_DOWN || key == SDLK_s) {
-                        main_cursor = (main_cursor + 1) % 5;
+                        main_cursor = (main_cursor + 1) % 7;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
                         if (main_cursor == 0) {
@@ -853,19 +1028,26 @@ int main(int argc, char* argv[]) {
                             solo_menu_cursor = static_cast<int>(selected_solo_mode);
                             audio.play_sfx(SfxEvent::Move);
                         } else if (main_cursor == 1) {
+                            start_match(false, true);
+                            audio.play_sfx(SfxEvent::Rotate);
+                        } else if (main_cursor == 2) {
                             cpu_menu_open = true;
                             cpu_menu_cursor = cpu_diff_idx;
                             audio.play_sfx(SfxEvent::Move);
-                        } else if (main_cursor == 2) {
+                        } else if (main_cursor == 3) {
                             lan_open = true;
                             lan_cursor = 0;
                             lan_editing_ip = false;
                             audio.play_sfx(SfxEvent::Move);
-                        } else if (main_cursor == 3) {
+                        } else if (main_cursor == 4) {
                             options_open = true;
                             options_cursor = 0;
                             audio.play_sfx(SfxEvent::Move);
-                        } else if (main_cursor == 4) {
+                        } else if (main_cursor == 5) {
+                            about_open = true;
+                            about_cursor = 0;
+                            audio.play_sfx(SfxEvent::Move);
+                        } else if (main_cursor == 6) {
                             running = false;
                         }
                     } else if (key == SDLK_ESCAPE) {
@@ -881,9 +1063,10 @@ int main(int argc, char* argv[]) {
                         main_cursor = (main_cursor + 1) % 3;
                         audio.play_sfx(SfxEvent::Move);
                     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
-                        if (main_cursor == 0) start_match(vs_cpu);
+                        if (main_cursor == 0) start_match(vs_cpu, local_2p);
                         else if (main_cursor == 1) {
                             vs_cpu = false;
+                            local_2p = false;
                             net.disconnect();
                             game.return_to_title();
                             main_cursor = 0;
@@ -901,7 +1084,7 @@ int main(int argc, char* argv[]) {
                 }
                 if (game.state() == GameState::Paused) {
                     if (key == SDLK_r) {
-                        start_match(vs_cpu);
+                        start_match(vs_cpu, local_2p);
                     } else if (key == SDLK_UP || key == SDLK_w) {
                         main_cursor = (main_cursor + 4) % 5;
                         audio.play_sfx(SfxEvent::Move);
@@ -933,10 +1116,13 @@ int main(int argc, char* argv[]) {
                         game.soft_drop();
                     } else if (key == SDLK_SPACE) {
                         game.hard_drop();
-                    } else if (key == SDLK_UP || key == SDLK_w || key == SDLK_x) {
-                        game.rotate_cw();
+                    } else if (key == SDLK_UP || key == SDLK_w) {
+                        if (up_hard_drop) game.hard_drop();
+                        else do_rotate_cw(game);
+                    } else if (key == SDLK_x) {
+                        do_rotate_cw(game);
                     } else if (key == SDLK_z) {
-                        game.rotate_ccw();
+                        do_rotate_ccw(game);
                     } else if (key == SDLK_c || key == SDLK_LSHIFT || key == SDLK_RSHIFT) {
                         game.hold_piece();
                     }
@@ -957,7 +1143,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Handle DAS / ARR & soft drop repeat
+        // Handle DAS / ARR & soft drop repeat (P1)
         if (game.state() == GameState::Playing) {
             if (horiz_dir != 0) {
                 das_timer += dt;
@@ -979,7 +1165,56 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Handle DAS / ARR & soft drop repeat (P2)
+        if (local_2p && game.state() == GameState::Playing && game2.state() == GameState::Playing) {
+            if (p2_horiz_dir != 0) {
+                p2_das_timer += dt;
+                if (p2_das_timer >= DAS_DELAY) {
+                    p2_arr_timer += dt;
+                    while (p2_arr_timer >= ARR_RATE) {
+                        p2_arr_timer -= ARR_RATE;
+                        if (p2_horiz_dir < 0) game2.move_left();
+                        else game2.move_right();
+                    }
+                }
+            }
+            if (p2_down_held) {
+                p2_soft_timer += dt;
+                while (p2_soft_timer >= SOFT_RATE) {
+                    p2_soft_timer -= SOFT_RATE;
+                    game2.soft_drop();
+                }
+            }
+        }
+
         game.update(dt);
+
+        // Local 2-Player update & garbage exchange
+        if (local_2p && (game.state() == GameState::Playing || game.state() == GameState::LineClear)) {
+            game2.update(dt);
+            SDL_GameController* p1_pad = (controllers[1] != nullptr) ? controllers[0] : nullptr;
+            SDL_GameController* p2_pad = (controllers[1] != nullptr) ? controllers[1] : controllers[0];
+
+            int out1 = game.consume_outgoing_garbage();
+            if (out1 > 0) {
+                game2.queue_garbage(out1);
+                trigger_rumble(p2_pad, 0x9000, 0x9000, 140);
+            }
+            int out2 = game2.consume_outgoing_garbage();
+            if (out2 > 0) {
+                game.queue_garbage(out2);
+                trigger_rumble(p1_pad, 0x9000, 0x9000, 140);
+            }
+            for (SfxEvent sfx : game2.consume_sfx()) {
+                audio.play_sfx(sfx);
+                if (sfx == SfxEvent::HardDrop) trigger_rumble(p2_pad, 0x3500, 0x2000, 45);
+                else if (sfx == SfxEvent::LineClear) trigger_rumble(p2_pad, 0x6000, 0x5000, 90);
+                else if (sfx == SfxEvent::Tetris) trigger_rumble(p2_pad, 0xFFFF, 0xFFFF, 180);
+            }
+            if (game2.state() == GameState::GameOver) {
+                game.end_match_win();
+            }
+        }
 
         // VS CPU update & garbage exchange
         if (vs_cpu && (game.state() == GameState::Playing || game.state() == GameState::LineClear)) {
@@ -1071,8 +1306,13 @@ int main(int argc, char* argv[]) {
 
         for (SfxEvent sfx : game.consume_sfx()) {
             audio.play_sfx(sfx);
+            SDL_GameController* p1_pad = (local_2p && controllers[1] == nullptr) ? nullptr : controllers[0];
+            if (sfx == SfxEvent::HardDrop) trigger_rumble(p1_pad, 0x3500, 0x2000, 45);
+            else if (sfx == SfxEvent::LineClear) trigger_rumble(p1_pad, 0x6000, 0x5000, 90);
+            else if (sfx == SfxEvent::Tetris) trigger_rumble(p1_pad, 0xFFFF, 0xFFFF, 180);
         }
         audio.set_bgm_playing(game.state() == GameState::Playing || game.state() == GameState::LineClear);
+        audio.set_title_music(game.state() == GameState::Title);
 
         OptionsView opts{
             options_open,
@@ -1082,6 +1322,9 @@ int main(int argc, char* argv[]) {
             audio.sfx_enabled(),
             static_cast<int>(audio.bgm_mode()),
             game.shake_enabled(),
+            rumble_enabled,
+            swap_rotate,
+            up_hard_drop,
             fullscreen,
             wide_screen,
             game.start_level(),
@@ -1102,8 +1345,8 @@ int main(int argc, char* argv[]) {
             vs_cpu ? cpu_opp : net.opponent()
         };
         int pad_type = 0;
-        if (controller) {
-            SDL_GameControllerType ct = SDL_GameControllerGetType(controller);
+        if (controllers[0]) {
+            SDL_GameControllerType ct = SDL_GameControllerGetType(controllers[0]);
             if (ct == SDL_CONTROLLER_TYPE_PS3 ||
                 ct == SDL_CONTROLLER_TYPE_PS4 ||
                 ct == SDL_CONTROLLER_TYPE_PS5) {
@@ -1113,15 +1356,16 @@ int main(int argc, char* argv[]) {
             }
         }
         renderer.render(game, opts, lan, main_cursor, cpu_menu_open, cpu_menu_cursor,
-                        solo_menu_open, solo_menu_cursor, pad_type, total_time);
+                        solo_menu_open, solo_menu_cursor, about_open, about_cursor,
+                        pad_type, local_2p, local_2p ? &game2 : nullptr, total_time);
     }
 
     persist_settings();
     if (net.status() == NetStatus::Connected) {
         net.send_quit();
     }
-    if (controller) {
-        SDL_GameControllerClose(controller);
+    for (auto* c : controllers) {
+        if (c) SDL_GameControllerClose(c);
     }
     SDL_DestroyRenderer(sdl_renderer);
     SDL_DestroyWindow(window);

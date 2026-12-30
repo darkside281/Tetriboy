@@ -16,6 +16,9 @@ struct OptionsView {
     bool sfx_enabled = true;
     int bgm_mode = 0; // 0=Chiptune, 1=Piano, 2=Off
     bool shake_enabled = true;
+    bool rumble_enabled = true;
+    bool swap_rotate = false;
+    bool up_hard_drop = false;
     bool fullscreen = false;
     bool wide_screen = true;
     int start_level = 1;
@@ -42,7 +45,9 @@ public:
     void resize(int width, int height);
     void render(const Game& game, const OptionsView& opts, const LanView& lan,
                 int main_cursor, bool cpu_menu_open, int cpu_menu_cursor,
-                bool solo_menu_open, int solo_menu_cursor, int pad_type, double time_sec);
+                bool solo_menu_open, int solo_menu_cursor,
+                bool about_open, int about_cursor, int pad_type,
+                bool local_2p, const Game* game2, double time_sec);
 
     // Hit-test menu rows in drawable pixel coordinates.
     // Returns true if (mx, my) is inside the active menu card; out_row is -1 if not on a row.
@@ -91,4 +96,5 @@ private:
     void draw_ghost_block(double x, double y, double cell, const Theme& t);
     void draw_mini_piece(PieceType type, double cx, double cy, double cell,
                          const Theme& t, double alpha = 1.0);
+    void draw_app_logo(double cx, double cy, double size);
 };

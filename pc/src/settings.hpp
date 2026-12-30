@@ -13,6 +13,9 @@ struct AppSettings {
     int bgm_mode = 0; // 0=Chiptune, 1=Piano, 2=Off
     int start_level = 1;
     bool shake_enabled = true;
+    bool rumble_enabled = true;
+    bool swap_rotate = false;
+    bool up_hard_drop = false;
     bool fullscreen = false;
     bool wide_screen = true;
     int cpu_diff_idx = 1;
@@ -60,6 +63,12 @@ inline void load_settings(AppSettings& s, int max_themes) {
             s.start_level = std::clamp(std::atoi(val.c_str()), 1, 15);
         } else if (key == "shake_enabled") {
             s.shake_enabled = (val != "0");
+        } else if (key == "rumble_enabled") {
+            s.rumble_enabled = (val != "0");
+        } else if (key == "swap_rotate") {
+            s.swap_rotate = (val == "1");
+        } else if (key == "up_hard_drop") {
+            s.up_hard_drop = (val == "1");
         } else if (key == "fullscreen") {
             s.fullscreen = (val == "1");
         } else if (key == "wide_screen") {
@@ -84,6 +93,9 @@ inline void save_settings(const AppSettings& s) {
         << "bgm_mode=" << s.bgm_mode << "\n"
         << "start_level=" << s.start_level << "\n"
         << "shake_enabled=" << (s.shake_enabled ? 1 : 0) << "\n"
+        << "rumble_enabled=" << (s.rumble_enabled ? 1 : 0) << "\n"
+        << "swap_rotate=" << (s.swap_rotate ? 1 : 0) << "\n"
+        << "up_hard_drop=" << (s.up_hard_drop ? 1 : 0) << "\n"
         << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n"
         << "wide_screen=" << (s.wide_screen ? 1 : 0) << "\n"
         << "cpu_diff_idx=" << s.cpu_diff_idx << "\n"

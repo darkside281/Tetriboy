@@ -301,8 +301,20 @@ void AudioEngine::set_bgm_playing(bool playing) {
         bgm_timer_ = 0.0;
         bgm_track_elapsed_ = 0.0;
         bgm_step_ = 0;
+        ogg_pos_ = 0;
     }
     bgm_playing_ = playing;
+    SDL_UnlockAudioDevice(dev_);
+}
+
+void AudioEngine::set_title_music(bool on_title) {
+    if (!initialized_) return;
+    SDL_LockAudioDevice(dev_);
+    if (!title_music_ && on_title) {
+        bgm_timer_ = 0.0;
+        bgm_step_ = 0;
+    }
+    title_music_ = on_title;
     SDL_UnlockAudioDevice(dev_);
 }
 
@@ -373,8 +385,30 @@ void AudioEngine::mix(float* out, int frames) {
     for (int i = 0; i < frames; ++i) {
         double sample = 0.0;
 
-        // BGM Ogg tracks (Chiptune01-03 / Piano) with synth fallback
-        if (bgm_playing_ && bgm_mode_ != BgmMode::Off) {
+        // Title screen classic chiptune theme OR In-game BGM
+        if (title_music_ && !bgm_playing_ && bgm_mode_ != BgmMode::Off) {
+            if (bgm_step_ >= BGM_SEQ_1.size()) bgm_step_ = 0;
+            const auto& note = BGM_SEQ_1[bgm_step_];
+            double note_dur = note.beats / TEMPO_1;
+            bgm_timer_ += dt;
+            if (bgm_timer_ >= note_dur) {
+                bgm_timer_ -= note_dur;
+                bgm_step_ = (bgm_step_ + 1) % BGM_SEQ_1.size();
+            }
+            double env = std::max(0.0, 1.0 - (bgm_timer_ / note_dur) * 0.65);
+            if (note.mel_hz > 0.0) {
+                bgm_phase_mel_ += note.mel_hz * dt;
+                if (bgm_phase_mel_ >= 1.0) bgm_phase_mel_ -= 1.0;
+                double sq = (bgm_phase_mel_ < 0.25) ? 1.0 : -1.0;
+                sample += sq * 0.045 * env;
+            }
+            if (note.bass_hz > 0.0) {
+                bgm_phase_bass_ += note.bass_hz * dt;
+                if (bgm_phase_bass_ >= 1.0) bgm_phase_bass_ -= 1.0;
+                double tri = 4.0 * std::abs(bgm_phase_bass_ - 0.5) - 1.0;
+                sample += tri * 0.055;
+            }
+        } else if (bgm_playing_ && bgm_mode_ != BgmMode::Off) {
             int track = (bgm_mode_ == BgmMode::Piano)
                 ? 3
                 : ((bgm_mode_ == BgmMode::ChiptuneMix) ? active_mix_track_ : static_cast<int>(bgm_mode_));
