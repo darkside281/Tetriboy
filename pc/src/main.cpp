@@ -405,7 +405,23 @@ int main(int argc, char* argv[]) {
                 }
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                 Uint8 btn = ev.cbutton.button;
-                if (options_open || lan_open || game.state() != GameState::Playing) {
+                if (options_open || lan_open || cpu_menu_open || solo_menu_open || game.state() != GameState::Playing) {
+                    if (game.state() == GameState::Paused && !options_open && !lan_open && !cpu_menu_open && !solo_menu_open) {
+                        if (btn == SDL_CONTROLLER_BUTTON_START) {
+                            game.toggle_pause();
+                            audio.play_sfx(SfxEvent::Move);
+                            continue;
+                        } else if (btn == SDL_CONTROLLER_BUTTON_X) {
+                            start_match(vs_cpu);
+                            audio.play_sfx(SfxEvent::Rotate);
+                            continue;
+                        } else if (btn == SDL_CONTROLLER_BUTTON_BACK) {
+                            options_open = true;
+                            options_cursor = 0;
+                            audio.play_sfx(SfxEvent::Move);
+                            continue;
+                        }
+                    }
                     if (btn == SDL_CONTROLLER_BUTTON_DPAD_UP) handle_menu_nav(0, -1, false, false);
                     else if (btn == SDL_CONTROLLER_BUTTON_DPAD_DOWN) handle_menu_nav(0, 1, false, false);
                     else if (btn == SDL_CONTROLLER_BUTTON_DPAD_LEFT) handle_menu_nav(-1, 0, false, false);

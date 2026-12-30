@@ -743,9 +743,15 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             draw_text(lan.status_msg.c_str(), mid_x, top_y + cell * 10.1,
                       cell * 0.36, t.text_highlight, true, 1);
         }
-        draw_text("↑/↓ SELECT   ENTER ACTION", mid_x, top_y + cell * 11.4,
+        const char* lan_nav = (pad_type != 0)
+            ? ((pad_type == 2) ? "D-PAD SELECT   [✕] ACTION" : "D-PAD SELECT   [A] ACTION")
+            : "↑/↓ SELECT   ENTER ACTION";
+        const char* lan_close = (pad_type != 0)
+            ? ((pad_type == 2) ? "[○] TO CLOSE" : "[B] TO CLOSE")
+            : "ESC OR [L] TO CLOSE";
+        draw_text(lan_nav, mid_x, top_y + cell * 11.4,
                   cell * 0.33, t.text_secondary, true, 1);
-        draw_text("ESC OR [L] TO CLOSE", mid_x, top_y + cell * 12.0,
+        draw_text(lan_close, mid_x, top_y + cell * 12.0,
                   cell * 0.31, t.text_secondary, false, 1);
     } else if (opts.open) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 15.6);
@@ -807,9 +813,15 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             ry += row_h;
         }
 
-        draw_text("↑/↓ SELECT   ←/→ CHANGE", mid_x, top_y + cell * 13.95,
+        const char* opt_nav = (pad_type != 0)
+            ? "D-PAD SELECT   ←/→ CHANGE"
+            : "↑/↓ SELECT   ←/→ CHANGE";
+        const char* opt_close = (pad_type != 0)
+            ? ((pad_type == 2) ? "[○] TO CLOSE" : "[B] TO CLOSE")
+            : "ESC OR [O] TO CLOSE";
+        draw_text(opt_nav, mid_x, top_y + cell * 13.95,
                   cell * 0.33, t.text_secondary, true, 1);
-        draw_text("ESC OR [O] TO CLOSE", mid_x, top_y + cell * 14.55,
+        draw_text(opt_close, mid_x, top_y + cell * 14.55,
                   cell * 0.31, t.text_secondary, false, 1);
     } else if (solo_menu_open) {
         auto [mid_x, top_y] = draw_overlay_card(cell * 13.8);
@@ -911,7 +923,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         double cw = board_w * 0.88;
         draw_text("PAUSED", mid_x, top_y + cell * 0.70, cell * 1.05, t.text_primary, true, 1);
 
-        const char* items[] = {"RESUME [P]", "OPTIONS [O]", "RESTART [R]", "MAIN MENU", "QUIT GAME"};
+        const char* items_kb[] = {"RESUME [P]", "OPTIONS [O]", "RESTART [R]", "MAIN MENU", "QUIT GAME"};
+        const char* items_xb[] = {"RESUME [START]", "OPTIONS [BACK]", "RESTART [X]", "MAIN MENU", "QUIT GAME"};
+        const char* items_ps[] = {"RESUME [START]", "OPTIONS [SHARE]", "RESTART [□]", "MAIN MENU", "QUIT GAME"};
+        const char** items = (pad_type == 2) ? items_ps : ((pad_type == 1) ? items_xb : items_kb);
         double by = top_y + cell * 2.40;
         double bh = cell * 1.32;
         double bw = cw - cell * 1.10;
@@ -962,7 +977,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
             draw_text("★ NEW RECORD! ★", mid_x, top_y + cell * 3.65, cell * 0.40, t.text_highlight, true, 1);
         }
 
-        const char* items[] = {"PLAY AGAIN [ENTER]", "MAIN MENU", "QUIT GAME"};
+        const char* replay_lbl = (pad_type == 2)
+            ? "PLAY AGAIN [✕]"
+            : ((pad_type == 1) ? "PLAY AGAIN [A]" : "PLAY AGAIN [ENTER]");
+        const char* items[] = {replay_lbl, "MAIN MENU", "QUIT GAME"};
         double by = top_y + cell * 4.65;
         double bh = cell * 1.32;
         double bw = cw - cell * 1.10;

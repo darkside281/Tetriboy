@@ -14,7 +14,7 @@ mkdir -p "$APPDIR/usr/bin" \
          "$APPDIR/usr/share/applications"
 
 cp "$ROOT/tetriboy" "$APPDIR/usr/bin/tetriboy"
-cp "$ROOT/assets/"* "$APPDIR/usr/share/tetriboy/assets/"
+cp "$ROOT/assets/"*.ogg "$ROOT/assets/"*.svg "$APPDIR/usr/share/tetriboy/assets/"
 rsvg-convert -w 256 -h 256 "$ROOT/assets/logo.svg" -o "$APPDIR/tetriboy.png"
 cp "$ROOT/assets/logo.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/tetriboy.svg"
 
