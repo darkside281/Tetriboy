@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tetriboy Neo
+Comment=Modern retro handheld falling-block puzzle game with LAN crossplay
+Exec=/home/david/.gemini/antigravity/scratch/tetriboy/tetriboy
+Path=/home/david/.gemini/antigravity/scratch/tetriboy
+Icon=tetriboy
+Terminal=false
+Categories=Game;ArcadeGame;
+Keywords=tetris;puzzle;retro;arcade;
