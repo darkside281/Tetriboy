@@ -481,7 +481,10 @@ void Renderer::render(const Game& game, const OptionsView& opts, const LanView& 
         cairo_set_line_width(cr_, 1.5);
         cairo_stroke(cr_);
 
-        draw_text("HOLD [C]", left_x + side_w * 0.5, board_y + cell * 0.28,
+        const char* hold_lbl = (pad_type == 2)
+            ? "HOLD [△/L1]"
+            : ((pad_type == 1) ? "HOLD [Y/LB]" : "HOLD [C]");
+        draw_text(hold_lbl, left_x + side_w * 0.5, board_y + cell * 0.28,
                   cell * 0.46, t.text_secondary, true, 1);
         draw_mini_piece(game.hold_type(), left_x + side_w * 0.5, board_y + cell * 2.25,
                         cell * 0.72, t, game.can_hold() ? 1.0 : 0.35);
